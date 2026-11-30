@@ -50,13 +50,14 @@ export async function run(env, fn, extra = {}) {
       const headers = {};
       if (o.contentType) headers['content-type'] = o.contentType;
       if (o.solapi) headers['Authorization'] = await solapiAuth(o.solapi.key, o.solapi.secret);
+      if (o.ncp) Object.assign(headers, await ncpAuth(o.ncp.key, o.ncp.secret, o.ncp.path));
       const res = await fetch(f.url, { method: (o.method || 'get').toUpperCase(), body, headers });
       const text = await res.text();
       calls.push({ url: f.url, status: res.status, text: text.slice(0, 500) });
     } catch (e) { io.logs.push('외부호출 실패: ' + e.message); calls.push({ url: f.url, status: 0, text: '통신오류: ' + e.message }); }
   }
   /* 알리고가 거절한 문자는 발송로그의 '성공'을 '실패'로 바로잡습니다 */
-  const isSend = u => (/aligo/.test(u) && /send/.test(u)) || /solapi\.com\/messages/.test(u);
+  const isSend = u => (/aligo/.test(u) && /send/.test(u)) || /solapi\.com\/messages/.test(u) || /sens\.apigw\.ntruss\.com/.test(u);
   const sends = io.fetches.filter(f => isSend(f.url));
   const bad = calls.filter(c => isSend(c.url)).map((c, i) => ({ c, f: sends[i] }))
     .filter(x => !smsOk(x.c))
@@ -86,12 +87,14 @@ export function keyOK(request, env) {
 /* 문자 업체 응답 판단 */
 export function smsOk(c) {
   let j = {}; try { j = JSON.parse(c.text); } catch (e) {}
+  if (/ntruss/.test(c.url)) return c.status >= 200 && c.status < 300 && String(j.statusCode || '202') === '202';
   if (/solapi/.test(c.url)) return c.status >= 200 && c.status < 300 && (!j.statusCode || String(j.statusCode) === '2000');
   return String(j.result_code) === '1' || String(j.code) === '0';
 }
 export function smsWhy(c) {
   let j = {}; try { j = JSON.parse(c.text); } catch (e) {}
-  return j.message || j.errorMessage || j.statusMessage || c.text || ('HTTP ' + c.status);
+  const e = j.error || {};
+  return e.message || e.errorMessage || j.message || j.errorMessage || j.statusMessage || j.statusName || c.text || ('HTTP ' + c.status);
 }
 /* 솔라피 HMAC-SHA256 서명 */
 async function solapiAuth(key, secret) {
@@ -101,4 +104,12 @@ async function solapiAuth(key, secret) {
   const sig = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(date + salt));
   const hex = [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, '0')).join('');
   return `HMAC-SHA256 apiKey=${key}, date=${date}, salt=${salt}, signature=${hex}`;
+}
+/* 네이버 클라우드(SENS) 서명: "POST 경로\n시각\nAccessKey" 를 Secret Key 로 HMAC-SHA256 → Base64 */
+async function ncpAuth(key, secret, path) {
+  const ts = String(Date.now());
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode('POST ' + path + '\n' + ts + '\n' + key));
+  const b64 = btoa(String.fromCharCode(...new Uint8Array(sig)));
+  return { 'x-ncp-apigw-timestamp': ts, 'x-ncp-iam-access-key': key, 'x-ncp-apigw-signature-v2': b64 };
 }

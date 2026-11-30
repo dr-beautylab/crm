@@ -6139,7 +6139,9 @@ function smsCfgView_() {
   var sk = cfgStr('솔라피 API키', '');
   return { ok: true, userId: cfgStr('알리고 사용자ID', ''), sender: cfgStr('발신번호', ''),
            keyTail: key ? key.slice(-4) : '', test: cfgOn('테스트 모드'), ready: aligoReady(),
-           provider: solapiReady_() ? '솔라피' : '알리고', solKeyTail: sk ? sk.slice(-4) : '', solSecretSet: !!cfgStr('솔라피 시크릿', ''),
+           provider: smsProvider_(), solKeyTail: sk ? sk.slice(-4) : '', solSecretSet: !!cfgStr('솔라피 시크릿', ''),
+           ncpKeyTail: (function (k) { return k ? k.slice(-4) : ''; })(cfgStr('네이버 클라우드 Access Key', '')),
+           ncpSecretSet: !!cfgStr('네이버 클라우드 Secret Key', ''), ncpService: ncpServiceId_(),
            auto: { advance: cfgOn('사전 알림 사용'), advDays: advanceDays(), advTime: cfgStr('사전 알림 시각', '14:00'),
                    confirm: cfgOn('확정 즉시 안내 사용'), tomorrow: cfgOn('전일 알림 사용'), today: cfgOn('당일 알림 사용'),
                    retouchYear: cfgOn('1년 리터치 안내 사용') } };
@@ -6158,6 +6160,9 @@ function api_saveSmsCfg(p) {
     if (p.test !== undefined) setCfg('테스트 모드', p.test ? '사용' : '미사용');
     if (p.solKey !== undefined && String(p.solKey).trim()) setCfg('솔라피 API키', String(p.solKey).trim());
     if (p.solSecret !== undefined && String(p.solSecret).trim()) setCfg('솔라피 시크릿', String(p.solSecret).trim());
+    if (p.ncpKey !== undefined && String(p.ncpKey).trim()) setCfg('네이버 클라우드 Access Key', String(p.ncpKey).trim());
+    if (p.ncpSecret !== undefined && String(p.ncpSecret).trim()) setCfg('네이버 클라우드 Secret Key', String(p.ncpSecret).trim());
+    if (p.ncpService !== undefined && String(p.ncpService).trim()) setCfg('네이버 클라우드 서비스ID', String(p.ncpService).trim());
     if (p.auto) {
       var A = { advance: '사전 알림 사용', tomorrow: '전일 알림 사용', today: '당일 알림 사용', confirm: '확정 즉시 안내 사용', retouchYear: '1년 리터치 안내 사용' };
       Object.keys(A).forEach(function (k) { if (p.auto[k] !== undefined) setCfg(A[k], p.auto[k] ? '사용' : '미사용'); });
@@ -6175,7 +6180,7 @@ function api_testSms(to) {
     if (d.length < 10) return { ok: false, msg: '받을 번호를 확인해 주세요.' };
     var r = sendSms(d, '[뷰로그] 문자 연결 시험 발송입니다.');
     var j = {}; try { j = JSON.parse(r.raw); } catch (e) {}
-    return { ok: r.ok, msg: r.ok ? '보냈어요. 휴대폰에서 받았는지 확인해 주세요.' : ('알리고 답: ' + (j.message || r.raw || '알 수 없음')) };
+    return { ok: r.ok, msg: r.ok ? '보냈어요. 휴대폰에서 받았는지 확인해 주세요.' : (smsProvider_() + ' 답: ' + (j.message || r.raw || '알 수 없음')) };
   } catch (e) { return { ok: false, msg: e.message }; }
 }
 
@@ -6452,7 +6457,7 @@ function markSendFailures(list) {
     var to = onlyDigits(b.to);
     for (var i = v.length - 1; i >= 0; i--) {
       if (onlyDigits(v[i][4]) === to && String(v[i][7]) === '성공') {
-        v[i][7] = '실패'; v[i][9] = '알리고 거절: ' + b.why;
+        v[i][7] = '실패'; v[i][9] = smsProvider_() + ' 거절: ' + b.why;
         sh.getRange(i + 2, 8).setValue('실패'); sh.getRange(i + 2, 10).setValue(v[i][9]); n++; break;
       }
     }
@@ -6467,12 +6472,37 @@ function markSendFailures(list) {
  * ========================================================= */
 var SOLAPI_SEND = 'https://api.solapi.com/messages/v4/send';
 function solapiReady_() { return !!(cfgStr('솔라피 API키', '') && cfgStr('솔라피 시크릿', '') && cfgStr('발신번호', '')); }
+
+/* =========================================================
+ *  네이버 클라우드 문자(SENS) (2026-11-30)
+ *  키가 들어 있으면 가장 먼저 네이버 클라우드로 보냅니다(서명은 store.js 가 보낼 때 붙임).
+ *  서브 계정 키라 고정 주소 서버가 필요 없습니다.
+ * ========================================================= */
+var NCP_SERVICE_DEFAULT = 'ncp:sms:kr:101904097787358:beaulog-sms';
+function ncpServiceId_() { return cfgStr('네이버 클라우드 서비스ID', '') || NCP_SERVICE_DEFAULT; }
+function ncpReady_() { return !!(cfgStr('네이버 클라우드 Access Key', '') && cfgStr('네이버 클라우드 Secret Key', '') && cfgStr('발신번호', '')); }
+function smsProvider_() { return ncpReady_() ? '네이버 클라우드' : (solapiReady_() ? '솔라피' : '알리고'); }
+/* 문자 길이(바이트): 한글 2, 영문·숫자 1 — 80바이트 넘으면 장문(LMS) */
+function smsBytes_(t) { var n = 0; t = String(t || ''); for (var i = 0; i < t.length; i++) n += t.charCodeAt(i) > 127 ? 2 : 1; return n; }
 function aligoReady() {
+  if (ncpReady_()) return true;
   if (solapiReady_()) return true;
   return !!(cfgStr('알리고 사용자ID', '') && cfgStr('알리고 API키', '') && cfgStr('발신번호', ''));
 }
 function sendSms(to, msg) {
   try {
+    if (ncpReady_()) {
+      var lms = smsBytes_(msg) > 80;
+      var svc = ncpServiceId_();
+      var body = { type: lms ? 'LMS' : 'SMS', contentType: 'COMM', countryCode: '82',
+                   from: onlyDigits(cfgStr('발신번호', '')), content: msg, messages: [{ to: onlyDigits(to) }] };
+      if (lms) body.subject = '예약 안내';
+      var path = '/sms/v2/services/' + svc + '/messages';
+      UrlFetchApp.fetch('https://sens.apigw.ntruss.com' + path, { method: 'post', contentType: 'application/json; charset=utf-8',
+        ncp: { key: cfgStr('네이버 클라우드 Access Key', ''), secret: cfgStr('네이버 클라우드 Secret Key', ''), path: path },
+        payload: JSON.stringify(body), receiver: onlyDigits(to) });
+      return { ok: true, raw: '네이버 클라우드로 보냄' };
+    }
     if (solapiReady_()) {
       var isLms = msg.length > 45;
       var m = { to: onlyDigits(to), from: onlyDigits(cfgStr('발신번호', '')), text: msg, type: isLms ? 'LMS' : 'SMS' };
