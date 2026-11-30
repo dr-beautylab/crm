@@ -10,7 +10,7 @@ export async function onRequestPost({ request, env }) {
     if (fn === 'api_testSms' && result && result.ok && calls && calls.length) {
       const c = calls[calls.length - 1];
       const ok = smsOk(c);
-      return json({ ok, msg: ok ? '보냈어요. 휴대폰에서 받았는지 확인해 주세요.' : ((/solapi/.test(c.url) ? '솔라피' : '알리고') + ' 답: ' + smsWhy(c)) });
+      return json({ ok, msg: ok ? '보냈어요. 휴대폰에서 받았는지 확인해 주세요.' : ((/ntruss/.test(c.url) ? '네이버 클라우드' : /solapi/.test(c.url) ? '솔라피' : '알리고') + ' 답: ' + smsWhy(c)) });
     }
     return json(result === undefined ? null : result);
   } catch (e) {

@@ -3107,18 +3107,27 @@ function openSmsCfg(){
     if(!r.ok){ closeSheet(); toast(r.msg); return; }
     openSheet('<h2>문자 설정</h2>' +
       '<p class="sub" style="margin-top:-4px">지금 쓰는 업체: <b>' + esc(r.provider || '알리고') + '</b></p>' +
-      '<div class="sec-title">솔라피 (넣으면 솔라피로 보내요)</div>' +
+      '<p class="sub">' + (r.ready ? (r.test ? '✅ 입력 완료 · 🧪 지금은 테스트 모드라 실제로는 안 나가요' : '✅ 입력 완료 · 실제 발송 켜짐') : '⚙️ 아직 비어 있어요') + '</p>' +
+      '<div class="sec-title">네이버 클라우드 (넣으면 네이버 클라우드로 보내요)</div>' +
+      '<div class="field"><label>Access Key' + (r.ncpKeyTail ? ' (저장됨 · 끝자리 ' + esc(r.ncpKeyTail) + ')' : '') + '</label>' +
+        '<input id="sc-nkey" autocomplete="off" placeholder="' + (r.ncpKeyTail ? '바꿀 때만 새로 넣으세요' : '서브 계정 > Access Key') + '"></div>' +
+      '<div class="field"><label>Secret Key' + (r.ncpSecretSet ? ' (저장됨)' : '') + '</label>' +
+        '<input id="sc-nsec" type="password" autocomplete="off" placeholder="' + (r.ncpSecretSet ? '바꿀 때만 새로 넣으세요' : '서브 계정 > Access Key 옆 Secret Key') + '"></div>' +
+      '<div class="field"><label>서비스 ID</label><input id="sc-nsvc" autocomplete="off" value="' + esc(r.ncpService || '') + '"></div>' +
+      '<div class="field"><label>발신번호 (등록한 번호)</label><input id="sc-snd" type="tel" inputmode="tel" value="' + esc(r.sender) + '" placeholder="010-0000-0000"></div>' +
+      '<label class="ck" style="margin:6px 0 12px"><input type="checkbox" id="sc-test"' + (r.test ? ' checked' : '') + '><span>테스트 모드 (체크하면 실제로 보내지 않고 기록만 남겨요)</span></label>' +
+      '<details style="margin:0 0 12px"><summary style="font-size:.85rem;color:var(--ink2);cursor:pointer">예전 문자 업체 (솔라피 · 알리고)</summary>' +
+      '<div class="sec-title">솔라피</div>' +
       '<div class="field"><label>솔라피 API Key' + (r.solKeyTail ? ' (저장됨 · 끝자리 ' + esc(r.solKeyTail) + ')' : '') + '</label>' +
         '<input id="sc-skey" autocomplete="off" placeholder="' + (r.solKeyTail ? '바꿀 때만 새로 넣으세요' : '솔라피 콘솔 > API Key 관리') + '"></div>' +
       '<div class="field"><label>솔라피 API Secret' + (r.solSecretSet ? ' (저장됨)' : '') + '</label>' +
         '<input id="sc-ssec" autocomplete="off" placeholder="' + (r.solSecretSet ? '바꿀 때만 새로 넣으세요' : '발급할 때 한 번만 보여요') + '"></div>' +
       '<div class="sec-title">알리고</div>' +
-      '<p class="sub">' + (r.ready ? (r.test ? '✅ 입력 완료 · 🧪 지금은 테스트 모드라 실제로는 안 나가요' : '✅ 입력 완료 · 실제 발송 켜짐') : '⚙️ 아직 비어 있어요') + '</p>' +
+
       '<div class="field"><label>알리고 아이디</label><input id="sc-uid" autocomplete="off" value="' + esc(r.userId) + '"></div>' +
       '<div class="field"><label>API키' + (r.keyTail ? ' (저장됨 · 끝자리 ' + esc(r.keyTail) + ')' : '') + '</label>' +
         '<input id="sc-key" autocomplete="off" placeholder="' + (r.keyTail ? '바꿀 때만 새로 넣으세요' : '알리고에서 발급받은 키') + '"></div>' +
-      '<div class="field"><label>발신번호 (알리고에 등록한 번호)</label><input id="sc-snd" type="tel" inputmode="tel" value="' + esc(r.sender) + '" placeholder="010-0000-0000"></div>' +
-      '<label class="ck" style="margin:6px 0 12px"><input type="checkbox" id="sc-test"' + (r.test ? ' checked' : '') + '><span>테스트 모드 (체크하면 실제로 보내지 않고 기록만 남겨요)</span></label>' +
+      '</details>' +
       '<div class="sec-title">자동 발송 (닥터뷰티랩만 · 당신을그리다는 팅커뷰)</div>' +
       '<label class="ck" style="margin:4px 0"><input type="checkbox" id="sc-a-confirm"' + (r.auto.confirm ? ' checked' : '') + '><span>예약 확정 즉시 안내</span></label>' +
       '<label class="ck" style="margin:4px 0"><input type="checkbox" id="sc-a-tomorrow"' + (r.auto.tomorrow ? ' checked' : '') + '><span>전날 오후 2시 안내</span></label>' +
@@ -3136,6 +3145,7 @@ function saveSmsCfg(btn){
   busy(btn,'저장 중…');
   call('api_saveSmsCfg',[{ userId:$('sc-uid').value, key:$('sc-key').value, sender:$('sc-snd').value, test:$('sc-test').checked,
     solKey:$('sc-skey').value, solSecret:$('sc-ssec').value,
+    ncpKey:$('sc-nkey').value, ncpSecret:$('sc-nsec').value, ncpService:$('sc-nsvc').value,
     auto:{ confirm:$('sc-a-confirm').checked, tomorrow:$('sc-a-tomorrow').checked, retouchYear:$('sc-a-ry').checked } }]).then(function(r){
     done(btn);
     if(!r.ok){ toast(r.msg||'저장하지 못했어요'); return; }
@@ -3319,7 +3329,7 @@ function renderTool(){
     h += '<div class="sec-title">문자 · 알림톡</div><div class="card"><div class="card-b">' +
       (APP.boot.testMode
         ? '<div class="alert warn" style="margin-bottom:10px"><span>🧪</span><span>지금은 <b>테스트 모드</b>입니다. 실제로는 나가지 않습니다.</span></div>'
-        : (APP.boot.smsReady ? '' : '<div class="alert bad" style="margin-bottom:10px"><span>⚙️</span><span>알리고 설정이 비어 있어 발송할 수 없습니다.</span></div>')) +
+        : (APP.boot.smsReady ? '' : '<div class="alert bad" style="margin-bottom:10px"><span>⚙️</span><span>문자 설정이 비어 있어 발송할 수 없습니다.</span></div>')) +
       '<button class="btn sub" onclick="doSendDay(1,this)" style="margin-bottom:9px">💬 내일 예약자 전체에게 보내기</button>' +
       '<button class="btn sub" onclick="doSendDay(0,this)">💬 오늘 예약자 전체에게 보내기</button>' +
       '</div></div>';
@@ -3356,8 +3366,8 @@ function renderTool(){
         '<button class="btn sub" style="margin-top:10px" onclick="openPins()">👥 직원 번호 관리</button>' +
         '</div></div>';
 
-      h += '<div class="sec-title">문자 설정 (알리고)</div><div class="card"><div class="card-b">' +
-        '<p style="margin:0 0 10px;font-size:.88rem;color:var(--ink2)">알리고에서 받은 아이디 · API키 · 등록한 발신번호를 넣는 곳이에요.</p>' +
+      h += '<div class="sec-title">문자 설정</div><div class="card"><div class="card-b">' +
+        '<p style="margin:0 0 10px;font-size:.88rem;color:var(--ink2)">문자 업체(네이버 클라우드) 키와 발신번호를 넣는 곳이에요.</p>' +
         '<button class="btn sub" onclick="openSmsCfg()">💬 문자 설정 열기</button>' +
         '</div></div>';
 
