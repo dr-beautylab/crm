@@ -2053,7 +2053,10 @@ function processBookingMails() {
       var idx2 = buildResnoIndex();
       if (!quietHour_()) newResnos.forEach(function (rn) {
         var t = idx2[rn]; if (!t) return;
-        try { sendForRow(dataSh, t.r, '확정'); } catch (e) { Logger.log(e); }
+        try {
+          var rr = sendForRow(dataSh, t.r, '확정');
+          if (rr && rr.ok && typeof sendLateReminder_ === 'function') sendLateReminder_(dataSh, t.r);
+        } catch (e) { Logger.log(e); }
       });
     }
     setCfg('마지막 메일확인 시각', nowStr());
@@ -5346,7 +5349,7 @@ function api_consentLink(p) {
     }
     if (!shop) return { ok: false, msg: '어느 샵 양식인지 알 수 없습니다.' };
     if (String(p.form || '') === MEMBER_FORM) ensureMemberForm_();
-    var form = String(p.form || '') || defaultFormFor(shop, p.product);
+    var form = String(p.form || '') || formForBooking_(shop, p.product);
     if (!form) return { ok: false, msg: shop + ' 에 등록된 상담지·동의서 양식이 없습니다.' };
     /* 열려 있는 기간: 예약이 있으면 예약일 밤 11:59까지, 없으면 보낸 날 밤 11:59까지 */
     var token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 8);
@@ -5676,7 +5679,7 @@ function shownQ_(qs, ans, i, depth) {
   return false;
 }
 
-function publicForm(token) {
+function publicForm(token, pick) {
   var L = findLink(token);
   if (!L) return { ok: false, msg: '링크가 올바르지 않습니다.' };
   var st = String(L.v[3]);
@@ -5684,13 +5687,21 @@ function publicForm(token) {
   if (st === '취소') return { ok: false, msg: '사용할 수 없는 링크입니다. 매장에 문의해 주세요.' };
   if (String(L.v[2]) < nowStr()) return { ok: false, msg: '링크 사용 기간이 지났습니다. 매장에 새 링크를 요청해 주세요.' };
   var shop = String(L.v[7]), form = String(L.v[8]);
+  if (form === PICK_FORM) {
+    /* 예약 메뉴만으로 시술 부위를 알 수 없을 때: 손님이 받을 시술을 먼저 고릅니다 */
+    var choices = pickChoices_(shop);
+    pick = String(pick || '');
+    if (choices.indexOf(pick) < 0) return { ok: true, pick: true, shop: shop, form: '받으실 시술을 골라 주세요', name: String(L.v[5] || ''), choices: choices, questions: [] };
+    form = pick;
+  }
   return { ok: true, shop: shop, form: form, name: String(L.v[5] || ''), questions: formQuestions_(shop, form) };
 }
 
 function publicSubmit(token, body, meta) {
-  var f = publicForm(token);
-  if (!f.ok) return f;
   body = body || {};
+  var f = publicForm(token, body.form);
+  if (!f.ok) return f;
+  if (f.pick) return { ok: false, msg: '받으실 시술을 먼저 골라 주세요.' };
   var ans = Array.isArray(body.answers) ? body.answers : [];
   var qs = f.questions;
   for (var i = 0; i < qs.length; i++) {
@@ -5710,6 +5721,7 @@ function publicSubmit(token, body, meta) {
   if (!/^data:image\/png;base64,/.test(sign) || sign.length < 200) return { ok: false, msg: '서명을 해주세요.' };
   if (sign.length > 400000) return { ok: false, msg: '서명 이미지가 너무 큽니다. 다시 서명해 주세요.' };
   var L = findLink(token), v = L.v;
+  if (String(v[8]) !== f.form) { L.s.getRange(L.r, 9).setValue(f.form); v[8] = f.form; }   /* 손님이 고른 시술 양식으로 기록 */
   var clean = qs.map(function (q, i) { return { q: q.q, type: q.type, v: ans[i] ? ans[i].v : '' }; });
   var LN = { en: '영어', ja: '일본어', zh: '중국어' }[meta && meta.lang];
   if (LN) clean.push({ q: '작성 언어', type: '단답', v: LN });
@@ -5987,6 +5999,15 @@ function formNamesFor(shop) {
   return out;
 }
 /* 예약 메뉴에 눈썹·입술·두피가 들어 있으면 그 양식을 먼저 고릅니다 */
+var PICK_FORM = '시술 고르기';
+/* 손님이 고를 수 있는 시술별 양식 (눈썹·입술·두피 상담·동의서) */
+function pickChoices_(shop) { return formNamesFor(shop).filter(function (n) { return /상담·동의서$/.test(n); }); }
+/* 예약 메뉴에 부위가 없으면(대표원장 예약·리터치 예약) 손님이 링크에서 고르게 합니다 */
+function formForBooking_(shop, product) {
+  var p = String(product || '');
+  if (/(두피|헤어라인|입술|립|눈썹|브로우)/.test(p)) return defaultFormFor(shop, p);
+  return pickChoices_(shop).length > 1 ? PICK_FORM : defaultFormFor(shop, p);
+}
 function defaultFormFor(shop, product) {
   var names = formNamesFor(shop), p = String(product || '');
   var keys = [['두피', '두피'], ['헤어라인', '두피'], ['입술', '입술'], ['립', '입술'], ['눈썹', '눈썹'], ['브로우', '눈썹']];
@@ -6233,7 +6254,7 @@ function autoOffShop(shopName) { return shopNo(shopName) === 1; }
 
 var DBL_TPL = {
   '확정': "[닥터뷰티랩] 예약이 확인되었습니다.\n\n#{고객명}님, 예약해 주셔서 감사합니다.\n▶ 일시: #{날짜요일} #{시각}\n같은 시간에 예약이 겹친 경우에는 따로 연락드리겠습니다.\n\n■ 상담지 (방문 전 작성 필수)\n보건복지부 「문신시술 표준지침」에 따라 시술 전 건강 상태를 확인합니다.\n방문 전에 아래 상담지를 꼭 작성해 주십시오.\n확인이 필요한 경우 따로 연락드리겠습니다.\n#{상담지링크}\n링크 작성이 어려우신 분은 매장에서 작성하셔도 됩니다.\n\n■ 시술 부위에 예전 문신 자국(잔흔)이 있으신가요?\n처음 시술받으시는 분은 해당되지 않습니다.\n잔흔이 있으시면 시술 전에 반드시 사전 상담이 필요합니다.\n시술 부위 사진을 네이버 톡톡으로 보내 주십시오.\n사진 보내기가 어려우시면 전화 주셔도 됩니다.\n톡톡: https://talk.naver.com/ct/w5xote\n전화: 010-2722-3093\n\n■ 아래에 해당되시면 미리 연락 주십시오\n· 임신 중이거나 수유 중인 경우\n· 피를 묽게 하는 약을 드시는 경우\n· 당뇨로 상처가 잘 아물지 않는 경우\n· 켈로이드 피부, 여드름이 심한 피부, 트러블이 많은 두피\n\n■ 예약 안내\n· 100% 예약제로 운영합니다. 손님 한 분을 위해 시간을 비워 두고 준비합니다.\n· 예약 변경은 예약일 3일 전까지 1회 가능합니다.\n· 취소 시 환불은 네이버 예약 취소·환불 규정에 따릅니다.\n  - 7일 전까지: 전액 환불\n  - 6~5일 전: 30% 차감\n  - 4~3일 전: 50% 차감\n  - 2일 전부터 당일: 취소 불가\n· 연락 없이 오지 않으시면 예약이 취소되며, 예약금은 환불되지 않습니다.\n· 15분 이상 늦으시면 다음 예약 손님을 위해 예약이 자동 취소되며, 예약금은 환불되지 않습니다.\n· 잔흔이나 위 내용을 미리 알려 주시지 않고 방문하셔서 당일 시술이 어려운 경우에도 예약금은 돌려드리기 어렵습니다.\n\n■ 예약일이 가까운 날 예약하신 분\n예약일 7일 안으로 예약하셨다면, 이 문자를 받으신 당일 안에 연락 주시면 위약금 없이 변경·취소해 드립니다.\n\n■ 디자인 안내\n닥터뷰티랩은 얼굴에 자연스럽게 어울리는 시술을 지향합니다.\n과하거나 결과가 좋지 않을 것으로 판단되는 디자인은 시술이 어려운 점 양해 부탁드립니다.\n상담을 통해 가장 잘 어울리는 디자인을 함께 찾아 드리겠습니다.\n\n시술 전날 주의사항을 한 번 더 보내 드리겠습니다.",
-  '전일': "[닥터뷰티랩] 내일 예약 안내\n\n#{고객명}님, 내일 뵙겠습니다.\n▶ 일시: #{날짜요일} #{시각}\n\n■ 오늘 밤\n· 음주는 삼가시고 푹 주무시고 오십시오.\n\n■ 내일 오시기 전에\n· 커피 등 카페인은 줄여 주십시오.\n· 두피 시술은 머리를 감고, 어두운 색의 편한 옷을 입고 오십시오.\n\n■ 상담지\n아직 작성하지 않으셨다면 방문 전에 작성해 주십시오.\n#{상담지링크}\n\n■ 주차\n· 건물 지하 주차장 2시간 무료\n· 2인 이상이거나 2부위 이상 시술하시면 이너매스마곡1에 주차해 주십시오.\n\n■ 오시는 길\nhttps://naver.me/GL80O8yd\n문의 010-2722-3093"
+  '전일': "[닥터뷰티랩] #{언제} 예약 안내\n\n#{고객명}님, #{언제} 뵙겠습니다.\n▶ 일시: #{날짜요일} #{시각}\n\n■ 시술 전 꼭 지켜 주세요\n· 시술 전날은 음주를 삼가시고 푹 주무시고 오십시오.\n· 오시기 전에는 커피 등 카페인을 줄여 주십시오.\n· 아스피린·혈전약 등 피를 묽게 하는 약을 드시는 분은 시술이 어려울 수 있으니 미리 연락 주십시오.\n\n■ 두피 시술 손님\n· 머리를 감고 오시고, 흑채·왁스 등은 쓰지 말아 주십시오.\n· 색소가 옷에 묻을 수 있으니 어두운 색의 편한 옷을 입고 오십시오. 옷에 묻은 색소는 책임지기 어렵습니다.\n\n■ 상담지\n아직 작성하지 않으셨다면 방문 전에 작성해 주십시오.\n#{상담지링크}\n\n■ 주차\n· 건물 지하 주차장 2시간 무료\n· 2인 이상이거나 2부위 이상 시술하시면 이너매스마곡1에 주차해 주십시오. 추가 주차 지원해 드립니다.\n\n■ 오시는 길\nhttps://naver.me/GL80O8yd\n\n15분 이상 늦으시면 예약이 자동 취소되니, 늦으실 경우 미리 연락 주십시오.\n문의 010-2722-3093"
 };
 
 /* 예약 1건의 상담지 링크: 아직 안 쓴 링크가 살아 있으면 그대로, 없으면 새로 만듭니다 */
@@ -6283,6 +6304,7 @@ function buildMessage(v, type) {
     .replace(/#\{예약일시\}/g, whenText(v[D.DATE - 1], time))
     .replace(/#\{날짜요일\}/g, dayText(v[D.DATE - 1]))
     .replace(/#\{시각\}/g, clockText(time))
+    .replace(/#\{언제\}/g, ymd(v[D.DATE - 1]) === ymd(new Date()) ? '오늘' : '내일')
     .replace(/#\{소요시간\}/g, minText(bookingMinutes(v)))
     .replace(/#\{상품\}/g, v[D.PRODUCT - 1] || '')
     .replace(/#\{옵션\}/g, v[D.OPTION - 1] || '');
@@ -6460,7 +6482,7 @@ function sendPendingConfirms() {
       if (!o[D.PHONE - 1] && !o[D.SAFE - 1]) continue;   /* 번호 없는 예약은 15분마다 실패만 쌓이므로 건너뜀 */
       if (alreadySent(o[D.RESNO - 1], '확정')) continue;
       var r = sendForRow(sh, i + 2, '확정');
-      if (r && r.ok) sent++;
+      if (r && r.ok) { sent++; sendLateReminder_(sh, i + 2); }
     }
     return { sent: sent };
   } catch (e) { logError('밤 예약 확정 문자', e); return { sent: 0 }; }
@@ -7155,6 +7177,19 @@ function api_mergeCustomers(fromId, toId) {
 /* 무료 리터치: 예약 상품에 '리터치'가 있고 예약 금액이 0원(또는 비어 있음) → 0원이 맞으니 '금액 입력 대기'에서 뺍니다 */
 function freeRetouch_(o) {
   return /리터치/.test(String(o.product || '')) && !Number(o.amount || 0);
+}
+
+/* 전날 오후 2시 안내 시간이 지나서 들어온 예약(내일·오늘 예약)은 확인 문자 뒤에 시술 전 안내도 바로 보냅니다.
+   확인 문자 끝에 '전날 주의사항을 한 번 더 보내 드리겠습니다'라고 적혀 있어서, 빠지지 않게 합니다. */
+function sendLateReminder_(sh, r) {
+  try {
+    var v = sh.getRange(r, 1, 1, D_HEAD.length).getValues()[0];
+    if (shopNo(v[D.SHOP - 1]) !== 2 || v[D.STATUS - 1] === STATUS.CANCEL) return;
+    var d = ymd(v[D.DATE - 1]), today = ymd(new Date()), tmr = addDays_(today, 1);
+    var late = d === today || (d === tmr && new Date().getHours() >= 14);
+    if (!late || alreadySent(v[D.RESNO - 1], '전일')) return;
+    sendForRow(sh, r, '전일');
+  } catch (e) { logError('늦게 들어온 예약 시술 전 안내', e); }
 }
 
 

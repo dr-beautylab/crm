@@ -2,8 +2,9 @@ import { run, json } from '../../src/store.js';
 import { I18N } from './i18n.js';
 
 /* 손님용 상담지·동의서 작성 페이지 (로그인 없이 토큰 링크로만) */
-export async function onRequestGet({ params, env }) {
-  const { result } = await run(env, g => g.publicForm(params.token));
+export async function onRequestGet({ params, env, request }) {
+  const pick = new URL(request.url).searchParams.get('f') || '';
+  const { result } = await run(env, g => g.publicForm(params.token, pick));
   return new Response(page(result, trFor(result)), {
     headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' }
   });
@@ -27,6 +28,7 @@ function trFor(f) {
   if (!f || !f.ok) return { tr: out, multi: false };
   let need = 0, have = 0;
   const put = k => { if (k && I18N[k]) out[k] = I18N[k]; };
+  (f.choices || []).forEach(put);
   f.questions.forEach(q => {
     if (/^lang\s*=/.test(q.cond || '')) return;
     need++; if (I18N[q.q]) have++;
@@ -57,6 +59,7 @@ label.opt{display:flex;gap:9px;align-items:flex-start;padding:7px 2px;border-top
 label.opt input{margin-top:4px;width:18px;height:18px;accent-color:var(--c);flex:none}
 input[type=text],textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 11px;font:inherit;background:#fff}
 textarea{min-height:84px;resize:vertical}
+.pickbtn{display:block;background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px;margin:10px 0;text-align:center;font-size:17px;font-weight:600;color:var(--c);text-decoration:none}
 .sign{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;margin:16px 0}
 canvas{width:100%;height:190px;border:1.5px dashed #c9b6c0;border-radius:10px;touch-action:none;background:#fff;display:block}
 .row{display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:13px;color:#7a6b73}
@@ -113,6 +116,13 @@ function makePad(cv){ var o={cv:cv,drawn:false,last:null,cx:null};
   cv.addEventListener('pointerup',function(){ o.last=null; });
   o.fit(); return o; }
 if(!F.ok){ app.innerHTML='<div class="msg"><h2>'+e(F.done?'작성 완료':'안내')+'</h2><p>'+e(F.msg||'')+'</p></div>'; }
+else if(F.pick){
+  /* 받으실 시술 고르기 → 고른 양식으로 다시 열기 */
+  var hp='<header><h1>'+X(F.form)+'</h1><p id="nm"></p></header><main>';
+  F.choices.forEach(function(c){ hp+='<a class="pickbtn" href="?f='+encodeURIComponent(c)+'">'+X(c)+'</a>'; });
+  hp+='<p class="sub" style="text-align:center;margin-top:14px">두 가지 이상 받으시면 하나를 먼저 작성하시고, 매장에서 나머지를 작성하셔도 됩니다.</p></main>';
+  app.innerHTML=hp; var nm0=document.getElementById('nm'); if(nm0) nm0.textContent=nameLine();
+}
 else {
   var Q=F.questions;
   /* 손님 기기 언어로 먼저 고르고, 손님이 위 버튼으로 바꿀 수 있어요 */
@@ -187,7 +197,7 @@ else {
         var box=document.querySelector('.q[data-i="'+i+'"]'); if(box) box.scrollIntoView({behavior:'smooth',block:'center'}); return; } }
     if(!main.drawn){ err.textContent=T('서명을 해주세요'); return; }
     var b=this; b.disabled=true; b.textContent=T('보내는 중…');
-    fetch(location.pathname,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({answers:answers,sign:main.cv.toDataURL('image/png'),lang:LANG})})
+    fetch(location.pathname,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({answers:answers,sign:main.cv.toDataURL('image/png'),lang:LANG,form:F.form})})
       .then(function(r){return r.json();}).then(function(r){
         if(r.ok){ window.scrollTo(0,0); done('작성이 완료되었습니다','감사합니다. 방문하실 때 뵙겠습니다.'); }
         else { b.disabled=false; b.textContent=T('제출하기'); err.textContent= LANG==='ko' ? (r.msg||'다시 시도해 주세요') : T('다시 시도해 주세요')+' ('+(r.msg||'')+')'; }

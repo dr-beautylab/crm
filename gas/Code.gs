@@ -2043,7 +2043,10 @@ function processBookingMails() {
       var idx2 = buildResnoIndex();
       if (!quietHour_()) newResnos.forEach(function (rn) {
         var t = idx2[rn]; if (!t) return;
-        try { sendForRow(dataSh, t.r, '확정'); } catch (e) { Logger.log(e); }
+        try {
+          var rr = sendForRow(dataSh, t.r, '확정');
+          if (rr && rr.ok && typeof sendLateReminder_ === 'function') sendLateReminder_(dataSh, t.r);
+        } catch (e) { Logger.log(e); }
       });
     }
     setCfg('마지막 메일확인 시각', nowStr());
