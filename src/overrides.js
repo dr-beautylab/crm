@@ -823,7 +823,7 @@ function api_needAttention() {
     ok: true,
     check: rows.filter(function (o) { return o.status === STATUS.CHECK; }),
     noPhone: rows.filter(function (o) { return o.status === STATUS.OK && !o.phone && !o.safe && o.date >= t0; }),
-    noPaid: rows.filter(function (o) { return o.status === STATUS.DONE && !paidSet[o.resno]; }),
+    noPaid: rows.filter(function (o) { return o.status === STATUS.DONE && !paidSet[o.resno] && !freeRetouch_(o); }),
     pastOpen: rows.filter(function (o) { return o.status === STATUS.OK && o.date && o.date < t0; }),
     block: bt.block, unblock: bt.unblock
   };
@@ -1905,4 +1905,9 @@ function api_mergeCustomers(fromId, toId) {
     SpreadsheetApp.flush(); recomputeCustomerStats();
     return { ok: true, msg: custNameOf_(toId) + ' 님 차트로 합쳤어요' };
   } catch (e) { logError('차트 직접 합치기', e); return { ok: false, msg: e.message }; }
+}
+
+/* 무료 리터치: 예약 상품에 '리터치'가 있고 예약 금액이 0원(또는 비어 있음) → 0원이 맞으니 '금액 입력 대기'에서 뺍니다 */
+function freeRetouch_(o) {
+  return /리터치/.test(String(o.product || '')) && !Number(o.amount || 0);
 }

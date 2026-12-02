@@ -3148,7 +3148,7 @@ function api_home() {
   readSlog().forEach(function (g) { paidSet[g.resno] = true; });
   rows.forEach(function (v) {
     var o = rowToObj(v);
-    if (o.status === STATUS.DONE && !paidSet[o.resno]) noPaid++;
+    if (o.status === STATUS.DONE && !paidSet[o.resno] && !freeRetouch_(o)) noPaid++;
   });
 
   return {
@@ -4694,7 +4694,7 @@ function api_needAttention() {
       var paidSet = {};
       readSlog().forEach(function (g) { paidSet[g.resno] = true; });
       return rows.filter(function (o) {
-        return o.status === STATUS.DONE && !paidSet[o.resno]; });
+        return o.status === STATUS.DONE && !paidSet[o.resno] && !freeRetouch_(o); });
     })(),
     pastOpen: rows.filter(function (o) {
       return o.status === STATUS.OK && o.date && o.date < t0; })
