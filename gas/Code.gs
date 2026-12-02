@@ -2005,14 +2005,19 @@ function processBookingMails() {
       if (parts[1]) syncCalendarForBooking(parts[0], parts[1]);
     });
 
+    // 같은 시간에 직접 넣어 둔 실명 예약이 있으면 네이버 예약 줄로 합칩니다 (줄 번호가 바뀌므로 예약번호로 다시 찾음)
+    var newResnos = newlyConfirmed.map(function (r) { return String(dataSh.getRange(r, D.RESNO).getValue()); });
+    try { if (typeof mergeDupBookings_ === 'function') mergeDupBookings_(); } catch (e) { logError('같은 예약 합치기', e); }
     if (stat.created || stat.updated) {
       recomputeCustomerStats();
     }
     // 예약확정 즉시 안내
-    if (cfgOn('확정 즉시 안내 사용') && newlyConfirmed.length) {
+    if (cfgOn('확정 즉시 안내 사용') && newResnos.length) {
       /* 밤 9시~아침 9시에 들어온 예약은 아침 9시 이후 자동 정산 때 보냅니다 (sendPendingConfirms) */
-      if (!quietHour_()) newlyConfirmed.forEach(function (r) {
-        try { sendForRow(dataSh, r, '확정'); } catch (e) { Logger.log(e); }
+      var idx2 = buildResnoIndex();
+      if (!quietHour_()) newResnos.forEach(function (rn) {
+        var t = idx2[rn]; if (!t) return;
+        try { sendForRow(dataSh, t.r, '확정'); } catch (e) { Logger.log(e); }
       });
     }
     setCfg('마지막 메일확인 시각', nowStr());
