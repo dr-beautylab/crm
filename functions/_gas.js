@@ -2015,14 +2015,19 @@ function processBookingMails() {
       if (parts[1]) syncCalendarForBooking(parts[0], parts[1]);
     });
 
+    // 같은 시간에 직접 넣어 둔 실명 예약이 있으면 네이버 예약 줄로 합칩니다 (줄 번호가 바뀌므로 예약번호로 다시 찾음)
+    var newResnos = newlyConfirmed.map(function (r) { return String(dataSh.getRange(r, D.RESNO).getValue()); });
+    try { if (typeof mergeDupBookings_ === 'function') mergeDupBookings_(); } catch (e) { logError('같은 예약 합치기', e); }
     if (stat.created || stat.updated) {
       recomputeCustomerStats();
     }
     // 예약확정 즉시 안내
-    if (cfgOn('확정 즉시 안내 사용') && newlyConfirmed.length) {
+    if (cfgOn('확정 즉시 안내 사용') && newResnos.length) {
       /* 밤 9시~아침 9시에 들어온 예약은 아침 9시 이후 자동 정산 때 보냅니다 (sendPendingConfirms) */
-      if (!quietHour_()) newlyConfirmed.forEach(function (r) {
-        try { sendForRow(dataSh, r, '확정'); } catch (e) { Logger.log(e); }
+      var idx2 = buildResnoIndex();
+      if (!quietHour_()) newResnos.forEach(function (rn) {
+        var t = idx2[rn]; if (!t) return;
+        try { sendForRow(dataSh, t.r, '확정'); } catch (e) { Logger.log(e); }
       });
     }
     setCfg('마지막 메일확인 시각', nowStr());
@@ -5237,6 +5242,7 @@ function notifyAdmin(subject, body) { Logger.log('[알림] ' + subject + ' / ' +
 function ss() { return SpreadsheetApp.getActiveSpreadsheet(); }
 
 function dailyMaintenance() {
+  try { mergeDupBookings_(); } catch (e) { logError('같은 예약 합치기', e); }
   try { recomputeCustomerStats(); } catch (e) { logError('일일 정리작업', e); }
 }
 
@@ -6715,6 +6721,10 @@ function api_addBooking(p) {
     row[D.PROCAT - 1]  = nowStr();
     row[D.CUSTID - 1]  = who.id;
     sh.appendRow(row);
+    /* 같은 시간에 네이버 예약(가린 이름)이 이미 있으면 그 줄로 합칩니다 */
+    var mg = mergeDupBookings_().filter(function (m) { return m.drop === resno; })[0];
+    if (mg) return { ok: true, resno: mg.keep, custId: who.id, merged: true,
+                     msg: '같은 시간 네이버 예약(' + mg.name + ' 님)과 합쳤어요' };
     recomputeCustomerStats();
     return { ok: true, resno: resno, custId: who.id };
   } catch (e) {
@@ -6864,8 +6874,113 @@ function api_moveBooking(resno, to) {
   } catch (e) { logError('예약 옮기기', e); return { ok: false, msg: e.message }; }
 }
 
+/* =========================================================
+ *  같은 예약 두 줄 합치기 (2026-12-02)
+ *  네이버 메일로 들어온 가려진 이름 예약(윤*민)과, 직접 넣은 실명 예약(윤영민)이
+ *  같은 매장·같은 날·같은 시간에 따로 있으면 한 줄로 합칩니다.
+ *  · 네이버 예약번호 줄을 남깁니다 (나중에 오는 변경·취소 메일이 이 번호로 찾아옵니다)
+ *  · 실명·연락처·담당자·고객 차트는 직접 넣은 줄 것을 씁니다
+ *  · 직접 넣은 줄에 붙은 매출·상담지·동의서 링크·문자 기록은 남는 줄로 옮기고, 그 줄은 휴지통에 넣고 지웁니다
+ *  · 짝이 딱 하나로 정해질 때만 합칩니다 (애매하면 그대로 둠)
+ * ========================================================= */
+function isNaverRow_(o) {
+  var src = String(o[D.SOURCE - 1] || '');
+  return src.indexOf('네이버') >= 0 || (!!o[D.MAILAT - 1] && !/^M/.test(String(o[D.RESNO - 1])));
+}
+function liveRow_(o) { var s = String(o[D.STATUS - 1] || ''); return s === STATUS.OK || s === STATUS.CHANGE; }
+function slotKey_(o) {
+  var d = o[D.DATE - 1]; if (!d) return '';
+  var t = normTime(String(o[D.TIME - 1] || '')) || String(o[D.TIME - 1] || '').trim();
+  return String(o[D.SHOP - 1] || '').trim() + '|' + ymd(toDate(d)) + '|' + t;
+}
+function moveResnoRefs_(from, to) {
+  from = String(from); to = String(to);
+  var jobs = [[SH.LOG, L_HEAD.length, 2], [SH.SLOG, typeof SLOG_HEAD !== 'undefined' ? SLOG_HEAD.length : 0, 2],
+              [LINK_SHEET, LINK_HEAD.length, 7], [ESIGN_SHEET, ESIGN_HEAD.length, 5]];
+  jobs.forEach(function (j) {
+    try {
+      var sh = ss().getSheetByName(j[0]); if (!sh || !j[1]) return;
+      var last = sh.getLastRow(); if (last < 2) return;
+      var v = sh.getRange(2, j[2], last - 1, 1).getValues();
+      for (var i = 0; i < v.length; i++) if (String(v[i][0]).trim() === from) sh.getRange(i + 2, j[2]).setValue(to);
+    } catch (e) { logError('예약 합치기 기록 옮기기 ' + j[0], e); }
+  });
+}
+function custRefCount_(cid) {
+  cid = String(cid || '').trim(); if (!cid) return 0;
+  var n = 0, dsh = sheetOf(SH.DATA), dl = dsh.getLastRow();
+  if (dl >= 2) dsh.getRange(2, D.CUSTID, dl - 1, 1).getValues().forEach(function (r) { if (String(r[0]).trim() === cid) n++; });
+  try {
+    var s = ss().getSheetByName(SH.SLOG), sl = s ? s.getLastRow() : 0;
+    if (sl >= 2) s.getRange(2, 4, sl - 1, 1).getValues().forEach(function (r) { if (String(r[0]).trim() === cid) n++; });
+  } catch (e) {}
+  return n;
+}
+/* 반환: [{ keep: 네이버 예약번호, drop: 지운 예약번호, name }] */
+function mergeDupBookings_() {
+  var done = [];
+  try {
+    var dsh = sheetOf(SH.DATA), last = dsh.getLastRow();
+    if (last < 3) return done;
+    var v = dsh.getRange(2, 1, last - 1, D_HEAD.length).getValues();
+    var today = ymd(new Date()), slots = {};
+    for (var i = 0; i < v.length; i++) {
+      var o = v[i];
+      if (!liveRow_(o) || !o[D.DATE - 1] || ymd(toDate(o[D.DATE - 1])) < today) continue;
+      var k = slotKey_(o); if (!k) continue;
+      (slots[k] = slots[k] || []).push(i);
+    }
+    var drops = [];
+    Object.keys(slots).forEach(function (k) {
+      var list = slots[k]; if (list.length < 2) return;
+      var masked = list.filter(function (i) { return isNaverRow_(v[i]) && String(v[i][D.NAME - 1]).indexOf('*') >= 0; });
+      var plain = list.filter(function (i) { return !isNaverRow_(v[i]) && !maskedName_(v[i][D.NAME - 1]); });
+      masked.forEach(function (a) {
+        var hits = plain.filter(function (b) { return sameName_(v[b][D.NAME - 1], v[a][D.NAME - 1]); });
+        if (hits.length !== 1) return;
+        var b = hits[0];
+        var back = masked.filter(function (x) { return sameName_(v[b][D.NAME - 1], v[x][D.NAME - 1]); });
+        if (back.length !== 1) return;
+        plain = plain.filter(function (x) { return x !== b; });
+        drops.push({ a: a, b: b });
+      });
+    });
+    if (!drops.length) return done;
+    drops.forEach(function (p) {
+      var A = v[p.a], B = v[p.b], ra = p.a + 2;
+      var oldMasked = String(A[D.NAME - 1]).trim(), oldCid = String(A[D.CUSTID - 1] || '').trim();
+      var cid = String(B[D.CUSTID - 1] || '').trim() || oldCid;
+      dsh.getRange(ra, D.NAME).setValue(String(B[D.NAME - 1]).trim());
+      if (!A[D.PHONE - 1] && B[D.PHONE - 1]) dsh.getRange(ra, D.PHONE).setValue(B[D.PHONE - 1]);
+      if (!A[D.SAFE - 1] && B[D.SAFE - 1]) dsh.getRange(ra, D.SAFE).setValue(B[D.SAFE - 1]);
+      if (!A[D.STAFF - 1] && B[D.STAFF - 1]) dsh.getRange(ra, D.STAFF).setValue(B[D.STAFF - 1]);
+      if (cid) dsh.getRange(ra, D.CUSTID).setValue(cid);
+      var memo = String(A[D.MEMO - 1] || '');
+      if (memo.indexOf('네이버 표기') < 0) memo = (memo ? memo + ' / ' : '') + '네이버 표기: ' + oldMasked;
+      if (B[D.MEMO - 1]) memo += ' / ' + String(B[D.MEMO - 1]);
+      dsh.getRange(ra, D.MEMO).setValue(memo);
+      moveResnoRefs_(B[D.RESNO - 1], A[D.RESNO - 1]);
+      toTrash('예약', B[D.RESNO - 1], '네이버 예약 ' + A[D.RESNO - 1] + '에 합침 · ' + B[D.NAME - 1], B);
+      done.push({ keep: String(A[D.RESNO - 1]), drop: String(B[D.RESNO - 1]), name: String(B[D.NAME - 1]).trim(), oldCid: oldCid, cid: cid });
+    });
+    /* 아래 줄부터 지워야 줄 번호가 안 밀립니다 */
+    drops.map(function (p) { return p.b + 2; }).sort(function (x, y) { return y - x; })
+      .forEach(function (r) { dsh.deleteRow(r); });
+    SpreadsheetApp.flush();
+    /* 네이버 가린 이름으로 자동 생성됐던 고객 차트가 이제 아무 데도 안 쓰이면 정리 */
+    done.forEach(function (m) {
+      if (m.cid && maskedName_(custNameOf_(m.cid))) renameEverywhere(m.cid, m.keep, m.name);
+      if (!m.oldCid || m.oldCid === m.cid) return;
+      if (!maskedName_(custNameOf_(m.oldCid))) return;
+      if (custRefCount_(m.oldCid) === 0) api_deleteCustomer(m.oldCid);
+    });
+    recomputeCustomerStats();
+  } catch (e) { logError('같은 예약 합치기', e); }
+  return done;
+}
+
 
   const __API = { api_login: api_login, api_savePins: api_savePins, api_setPassword: api_setPassword, api_bootstrap: api_bootstrap, api_home: api_home, api_day: api_day, api_range: api_range, api_month: api_month, api_updateBooking: api_updateBooking, api_addBooking: api_addBooking, api_searchCustomers: api_searchCustomers, api_customer: api_customer, api_saveCustomer: api_saveCustomer, api_addCustomer: api_addCustomer, api_deleteCustomer: api_deleteCustomer, api_customerFolder: api_customerFolder, api_sales: api_sales, api_menu: api_menu, api_saveMenu: api_saveMenu, api_payment: api_payment, api_savePayment: api_savePayment, api_savePp: api_savePp, api_ppLog: api_ppLog, api_staffReport: api_staffReport, api_usage: api_usage, api_blocks: api_blocks, api_saveBlock: api_saveBlock, api_deleteBlock: api_deleteBlock, api_trash: api_trash, api_restoreTrash: api_restoreTrash, api_cash: api_cash, api_saveCash: api_saveCash, api_deleteCash: api_deleteCash, api_forms: api_forms, api_saveForms: api_saveForms, api_saveConsent: api_saveConsent, api_consents: api_consents, api_uploadPhoto: api_uploadPhoto, api_sendLog: api_sendLog, api_salesReport: api_salesReport, api_checkMail: api_checkMail, api_send: api_send, api_completePast: api_completePast, api_needAttention: api_needAttention, api_rescanRequests: api_rescanRequests, api_consentLink: api_consentLink, api_esignList: api_esignList, api_esignView: api_esignView, api_photos: api_photos, api_deletePhoto: api_deletePhoto, api_sourceStats: api_sourceStats, api_importTvSales: api_importTvSales, api_backfillCharts: api_backfillCharts, api_seedPmuForms: api_seedPmuForms, api_ackBlock: api_ackBlock, api_ackAllBlocks: api_ackAllBlocks, api_renameBooking: api_renameBooking, api_renameCustomer: api_renameCustomer, api_smsCfg: api_smsCfg, api_saveSmsCfg: api_saveSmsCfg, api_testSms: api_testSms, api_custExtra: api_custExtra, api_patchHealthForms: api_patchHealthForms, api_moveBooking: api_moveBooking };
   return { __API, api, processBookingMails, autoSettle, sendReminderAdvance, sendReminderTomorrow,
-           sendReminderToday, sendRetouchYear, sendPendingConfirms, markSendFailures, sendSms, dailyMaintenance, setup, publicForm, publicSubmit, authOf, addPhotoRow, expiredPhotos, CUR: () => CUR };
+           sendReminderToday, sendRetouchYear, sendPendingConfirms, markSendFailures, sendSms, dailyMaintenance, mergeDupBookings_, setup, publicForm, publicSubmit, authOf, addPhotoRow, expiredPhotos, CUR: () => CUR };
 }
