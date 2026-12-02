@@ -1212,6 +1212,7 @@ function sendPendingConfirms() {
       if (!at || at < since) continue;
       var hh = Number(at.slice(11, 13));
       if (!(hh >= 21 || hh < 9)) continue;   /* 밤에 들어온 것만 */
+      if (!o[D.PHONE - 1] && !o[D.SAFE - 1]) continue;   /* 번호 없는 예약은 15분마다 실패만 쌓이므로 건너뜀 */
       if (alreadySent(o[D.RESNO - 1], '확정')) continue;
       var r = sendForRow(sh, i + 2, '확정');
       if (r && r.ok) sent++;
@@ -1893,4 +1894,15 @@ function mergeSameCustomers_() {
     if (done.length) { SpreadsheetApp.flush(); recomputeCustomerStats(); }
   } catch (e) { logError('같은 손님 차트 합치기', e); }
   return done;
+}
+
+/* 두 고객 차트를 직접 합치기 (사장님만): from 차트의 기록을 to 차트로 옮기고 from 은 휴지통으로 */
+function api_mergeCustomers(fromId, toId) {
+  try {
+    if (CUR.role !== 'owner') return { ok: false, msg: '이 기능은 사장님만 쓸 수 있습니다.' };
+    if (!custExists_(fromId) || !custExists_(toId)) return { ok: false, msg: '고객을 찾지 못했습니다.' };
+    if (!mergeCustomers_(fromId, toId)) return { ok: false, msg: '합치지 못했습니다.' };
+    SpreadsheetApp.flush(); recomputeCustomerStats();
+    return { ok: true, msg: custNameOf_(toId) + ' 님 차트로 합쳤어요' };
+  } catch (e) { logError('차트 직접 합치기', e); return { ok: false, msg: e.message }; }
 }

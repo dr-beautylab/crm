@@ -1772,6 +1772,9 @@ function extractFromRequest(request, maskedName) {
   var t = String(request || '').trim();
   if (!t || t === '-') return out;
 
+  // 네이버 요청사항 안내문에 들어 있는 예시(박제이/010-1234-5678)는 지웁니다
+  t = t.replace(/예시\)?\s*:?\s*[가-힣]{2,4}\s*[\/,]?\s*01[016789][\s\-.]?1234[\s\-.]?5678/g, ' ')
+       .replace(/01[016789][\s\-.]?1234[\s\-.]?5678/g, ' ');
   // 휴대폰 번호 (하이픈·공백·점 허용)
   var pm = t.match(/(01[016789][\s\-.]?\d{3,4}[\s\-.]?\d{4})/);
   if (!pm) pm = t.match(/(050\d[\s\-.]?\d{3,4}[\s\-.]?\d{4})/);
@@ -1791,10 +1794,27 @@ function extractFromRequest(request, maskedName) {
       out.name = c.substring(0, ml); break;
     }
   }
+  // "박민서/010-…"처럼 번호 바로 앞에 붙여 쓴 이름 (예약한 사람과 오는 사람이 다를 때)
+  var LABEL_WORDS = /^(예약자|방문자|고객명|성함|성명|이름|연락처|전화|번호|휴대폰|핸드폰)$/;
+  if (!out.name && pm) {
+    var esc = pm[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    var nm = t.match(new RegExp('([가-힣]{2,4})\\s*[\\/,:]?\\s*' + esc));
+    if (nm && !LABEL_WORDS.test(nm[1])) out.name = nm[1];
+  }
+  // 영문 이름(외국인 손님): 가려진 이름(Na***n)과 글자 수·보이는 글자가 맞는 영문 단어
+  if (!out.name && /[A-Za-z]/.test(String(maskedName || ''))) {
+    var en = t.match(/[A-Za-z]{2,}/g) || [];
+    for (var j = 0; j < en.length; j++) if (nameMatchesMask(en[j], maskedName)) { out.name = en[j]; break; }
+  }
   // 가려진 이름과 못 맞췄지만 남은 한글 덩어리가 하나뿐이면 그걸 이름으로 씁니다
   if (!out.name && pm) {
     var only = clean.match(/[가-힣]{2,5}/g) || [];
     if (only.length === 1) out.name = only[0];
+  }
+  // "예약자 박민서"·"방문자: 홍길동"처럼 이름이라고 바로 적어 준 경우 (예약한 사람과 오는 사람이 다를 때)
+  if (!out.name) {
+    var lm = t.match(/(?:예약자|방문자|성함|성명|이름)\s*(?:명|은|는)?\s*[:：]?\s*([가-힣]{2,4})(?![가-힣])/);
+    if (lm && !LABEL_WORDS.test(lm[1])) out.name = lm[1];
   }
   return out;
 }

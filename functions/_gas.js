@@ -1782,6 +1782,9 @@ function extractFromRequest(request, maskedName) {
   var t = String(request || '').trim();
   if (!t || t === '-') return out;
 
+  // 네이버 요청사항 안내문에 들어 있는 예시(박제이/010-1234-5678)는 지웁니다
+  t = t.replace(/예시\)?\s*:?\s*[가-힣]{2,4}\s*[\/,]?\s*01[016789][\s\-.]?1234[\s\-.]?5678/g, ' ')
+       .replace(/01[016789][\s\-.]?1234[\s\-.]?5678/g, ' ');
   // 휴대폰 번호 (하이픈·공백·점 허용)
   var pm = t.match(/(01[016789][\s\-.]?\d{3,4}[\s\-.]?\d{4})/);
   if (!pm) pm = t.match(/(050\d[\s\-.]?\d{3,4}[\s\-.]?\d{4})/);
@@ -1801,10 +1804,27 @@ function extractFromRequest(request, maskedName) {
       out.name = c.substring(0, ml); break;
     }
   }
+  // "박민서/010-…"처럼 번호 바로 앞에 붙여 쓴 이름 (예약한 사람과 오는 사람이 다를 때)
+  var LABEL_WORDS = /^(예약자|방문자|고객명|성함|성명|이름|연락처|전화|번호|휴대폰|핸드폰)$/;
+  if (!out.name && pm) {
+    var esc = pm[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    var nm = t.match(new RegExp('([가-힣]{2,4})\\s*[\\/,:]?\\s*' + esc));
+    if (nm && !LABEL_WORDS.test(nm[1])) out.name = nm[1];
+  }
+  // 영문 이름(외국인 손님): 가려진 이름(Na***n)과 글자 수·보이는 글자가 맞는 영문 단어
+  if (!out.name && /[A-Za-z]/.test(String(maskedName || ''))) {
+    var en = t.match(/[A-Za-z]{2,}/g) || [];
+    for (var j = 0; j < en.length; j++) if (nameMatchesMask(en[j], maskedName)) { out.name = en[j]; break; }
+  }
   // 가려진 이름과 못 맞췄지만 남은 한글 덩어리가 하나뿐이면 그걸 이름으로 씁니다
   if (!out.name && pm) {
     var only = clean.match(/[가-힣]{2,5}/g) || [];
     if (only.length === 1) out.name = only[0];
+  }
+  // "예약자 박민서"·"방문자: 홍길동"처럼 이름이라고 바로 적어 준 경우 (예약한 사람과 오는 사람이 다를 때)
+  if (!out.name) {
+    var lm = t.match(/(?:예약자|방문자|성함|성명|이름)\s*(?:명|은|는)?\s*[:：]?\s*([가-힣]{2,4})(?![가-힣])/);
+    if (lm && !LABEL_WORDS.test(lm[1])) out.name = lm[1];
   }
   return out;
 }
@@ -6437,6 +6457,7 @@ function sendPendingConfirms() {
       if (!at || at < since) continue;
       var hh = Number(at.slice(11, 13));
       if (!(hh >= 21 || hh < 9)) continue;   /* 밤에 들어온 것만 */
+      if (!o[D.PHONE - 1] && !o[D.SAFE - 1]) continue;   /* 번호 없는 예약은 15분마다 실패만 쌓이므로 건너뜀 */
       if (alreadySent(o[D.RESNO - 1], '확정')) continue;
       var r = sendForRow(sh, i + 2, '확정');
       if (r && r.ok) sent++;
@@ -7120,8 +7141,19 @@ function mergeSameCustomers_() {
   return done;
 }
 
+/* 두 고객 차트를 직접 합치기 (사장님만): from 차트의 기록을 to 차트로 옮기고 from 은 휴지통으로 */
+function api_mergeCustomers(fromId, toId) {
+  try {
+    if (CUR.role !== 'owner') return { ok: false, msg: '이 기능은 사장님만 쓸 수 있습니다.' };
+    if (!custExists_(fromId) || !custExists_(toId)) return { ok: false, msg: '고객을 찾지 못했습니다.' };
+    if (!mergeCustomers_(fromId, toId)) return { ok: false, msg: '합치지 못했습니다.' };
+    SpreadsheetApp.flush(); recomputeCustomerStats();
+    return { ok: true, msg: custNameOf_(toId) + ' 님 차트로 합쳤어요' };
+  } catch (e) { logError('차트 직접 합치기', e); return { ok: false, msg: e.message }; }
+}
 
-  const __API = { api_login: api_login, api_savePins: api_savePins, api_setPassword: api_setPassword, api_bootstrap: api_bootstrap, api_home: api_home, api_day: api_day, api_range: api_range, api_month: api_month, api_updateBooking: api_updateBooking, api_addBooking: api_addBooking, api_searchCustomers: api_searchCustomers, api_customer: api_customer, api_saveCustomer: api_saveCustomer, api_addCustomer: api_addCustomer, api_deleteCustomer: api_deleteCustomer, api_customerFolder: api_customerFolder, api_sales: api_sales, api_menu: api_menu, api_saveMenu: api_saveMenu, api_payment: api_payment, api_savePayment: api_savePayment, api_savePp: api_savePp, api_ppLog: api_ppLog, api_staffReport: api_staffReport, api_usage: api_usage, api_blocks: api_blocks, api_saveBlock: api_saveBlock, api_deleteBlock: api_deleteBlock, api_trash: api_trash, api_restoreTrash: api_restoreTrash, api_cash: api_cash, api_saveCash: api_saveCash, api_deleteCash: api_deleteCash, api_forms: api_forms, api_saveForms: api_saveForms, api_saveConsent: api_saveConsent, api_consents: api_consents, api_uploadPhoto: api_uploadPhoto, api_sendLog: api_sendLog, api_salesReport: api_salesReport, api_checkMail: api_checkMail, api_send: api_send, api_completePast: api_completePast, api_needAttention: api_needAttention, api_rescanRequests: api_rescanRequests, api_consentLink: api_consentLink, api_esignList: api_esignList, api_esignView: api_esignView, api_photos: api_photos, api_deletePhoto: api_deletePhoto, api_sourceStats: api_sourceStats, api_importTvSales: api_importTvSales, api_backfillCharts: api_backfillCharts, api_seedPmuForms: api_seedPmuForms, api_ackBlock: api_ackBlock, api_ackAllBlocks: api_ackAllBlocks, api_renameBooking: api_renameBooking, api_renameCustomer: api_renameCustomer, api_smsCfg: api_smsCfg, api_saveSmsCfg: api_saveSmsCfg, api_testSms: api_testSms, api_custExtra: api_custExtra, api_patchHealthForms: api_patchHealthForms, api_moveBooking: api_moveBooking };
+
+  const __API = { api_login: api_login, api_savePins: api_savePins, api_setPassword: api_setPassword, api_bootstrap: api_bootstrap, api_home: api_home, api_day: api_day, api_range: api_range, api_month: api_month, api_updateBooking: api_updateBooking, api_addBooking: api_addBooking, api_searchCustomers: api_searchCustomers, api_customer: api_customer, api_saveCustomer: api_saveCustomer, api_addCustomer: api_addCustomer, api_deleteCustomer: api_deleteCustomer, api_customerFolder: api_customerFolder, api_sales: api_sales, api_menu: api_menu, api_saveMenu: api_saveMenu, api_payment: api_payment, api_savePayment: api_savePayment, api_savePp: api_savePp, api_ppLog: api_ppLog, api_staffReport: api_staffReport, api_usage: api_usage, api_blocks: api_blocks, api_saveBlock: api_saveBlock, api_deleteBlock: api_deleteBlock, api_trash: api_trash, api_restoreTrash: api_restoreTrash, api_cash: api_cash, api_saveCash: api_saveCash, api_deleteCash: api_deleteCash, api_forms: api_forms, api_saveForms: api_saveForms, api_saveConsent: api_saveConsent, api_consents: api_consents, api_uploadPhoto: api_uploadPhoto, api_sendLog: api_sendLog, api_salesReport: api_salesReport, api_checkMail: api_checkMail, api_send: api_send, api_completePast: api_completePast, api_needAttention: api_needAttention, api_rescanRequests: api_rescanRequests, api_consentLink: api_consentLink, api_esignList: api_esignList, api_esignView: api_esignView, api_photos: api_photos, api_deletePhoto: api_deletePhoto, api_sourceStats: api_sourceStats, api_importTvSales: api_importTvSales, api_backfillCharts: api_backfillCharts, api_seedPmuForms: api_seedPmuForms, api_ackBlock: api_ackBlock, api_ackAllBlocks: api_ackAllBlocks, api_renameBooking: api_renameBooking, api_renameCustomer: api_renameCustomer, api_smsCfg: api_smsCfg, api_saveSmsCfg: api_saveSmsCfg, api_testSms: api_testSms, api_custExtra: api_custExtra, api_patchHealthForms: api_patchHealthForms, api_moveBooking: api_moveBooking, api_mergeCustomers: api_mergeCustomers };
   return { __API, api, processBookingMails, autoSettle, sendReminderAdvance, sendReminderTomorrow,
            sendReminderToday, sendRetouchYear, sendPendingConfirms, markSendFailures, sendSms, dailyMaintenance, mergeDupBookings_, mergeSameCustomers_, setup, publicForm, publicSubmit, authOf, addPhotoRow, expiredPhotos, CUR: () => CUR };
 }
