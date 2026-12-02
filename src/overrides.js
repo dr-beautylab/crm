@@ -1432,8 +1432,9 @@ function custCandidates_(name, phone) {
   }
   var byName = all.filter(function (c) { return c.name === name; });
   if (!byName.length) return out;
-  if (!pd && byName.length === 1 && !onlyDigits(byName[0].phone) && !onlyDigits(byName[0].safe)) {
-    out.exact = byName[0].id; return out;   /* 번호 없이 넣었고, 같은 이름의 번호 없는 고객이 한 명뿐 */
+  /* 같은 이름 차트가 딱 하나: 번호를 안 넣었거나, 그 차트에 번호가 없으면 같은 사람 (매장 상관없이) */
+  if (byName.length === 1 && (!pd || (!onlyDigits(byName[0].phone) && !onlyDigits(byName[0].safe)))) {
+    out.exact = byName[0].id; return out;
   }
   out.cands = byName.map(function (c) {
     var has = onlyDigits(c.phone) || onlyDigits(c.safe);
@@ -1717,18 +1718,36 @@ function mergeDupBookings_() {
     Object.keys(slots).forEach(function (k) {
       var list = slots[k]; if (list.length < 2) return;
       var masked = list.filter(function (i) { return isNaverRow_(v[i]) && String(v[i][D.NAME - 1]).indexOf('*') >= 0; });
-      var plain = list.filter(function (i) { return !isNaverRow_(v[i]) && !maskedName_(v[i][D.NAME - 1]); });
+      var plain = list.filter(function (i) { return !maskedName_(v[i][D.NAME - 1]); });
       masked.forEach(function (a) {
         var hits = plain.filter(function (b) { return sameName_(v[b][D.NAME - 1], v[a][D.NAME - 1]); });
         if (hits.length !== 1) return;
         var b = hits[0];
+        /* 둘 다 네이버 예약이면, 가린 쪽이 번호·요청사항이 비어 있을 때만 (정말 다른 사람일 수 있어서) */
+        if (isNaverRow_(v[b]) && (v[a][D.PHONE - 1] || v[a][D.SAFE - 1] || String(v[a][D.REQUEST - 1] || '').trim())) return;
         var back = masked.filter(function (x) { return sameName_(v[b][D.NAME - 1], v[x][D.NAME - 1]); });
         if (back.length !== 1) return;
         plain = plain.filter(function (x) { return x !== b; });
         drops.push({ a: a, b: b });
       });
     });
-    if (!drops.length) return done;
+    /* 둘 다 네이버 예약(손님이 두 번 예약)이면 줄은 지우지 않고, 가린 이름 줄을 같은 손님으로 붙이기만 합니다.
+       네이버에서 하나를 취소하면 취소 메일로 정리됩니다. */
+    var twins = drops.filter(function (p) { return isNaverRow_(v[p.b]); });
+    drops = drops.filter(function (p) { return !isNaverRow_(v[p.b]); });
+    twins.forEach(function (p) {
+      var A = v[p.a], B = v[p.b], ra = p.a + 2;
+      var oldMasked = String(A[D.NAME - 1]).trim(), oldCid = String(A[D.CUSTID - 1] || '').trim();
+      var cid = String(B[D.CUSTID - 1] || '').trim() || oldCid;
+      dsh.getRange(ra, D.NAME).setValue(String(B[D.NAME - 1]).trim());
+      if (!A[D.PHONE - 1] && B[D.PHONE - 1]) dsh.getRange(ra, D.PHONE).setValue(B[D.PHONE - 1]);
+      if (!A[D.SAFE - 1] && B[D.SAFE - 1]) dsh.getRange(ra, D.SAFE).setValue(B[D.SAFE - 1]);
+      if (cid) dsh.getRange(ra, D.CUSTID).setValue(cid);
+      var memo = String(A[D.MEMO - 1] || '');
+      if (memo.indexOf('네이버 표기') < 0) memo = (memo ? memo + ' / ' : '') + '네이버 표기: ' + oldMasked;
+      dsh.getRange(ra, D.MEMO).setValue(memo + ' / 같은 시간 같은 손님 네이버 예약(' + B[D.RESNO - 1] + ')이 하나 더 있어요 — 중복이면 네이버에서 하나 취소');
+      done.push({ keep: String(A[D.RESNO - 1]), drop: '', name: String(B[D.NAME - 1]).trim(), oldCid: oldCid, cid: cid, twin: true });
+    });
     drops.forEach(function (p) {
       var A = v[p.a], B = v[p.b], ra = p.a + 2;
       var oldMasked = String(A[D.NAME - 1]).trim(), oldCid = String(A[D.CUSTID - 1] || '').trim();
@@ -1749,6 +1768,7 @@ function mergeDupBookings_() {
     /* 아래 줄부터 지워야 줄 번호가 안 밀립니다 */
     drops.map(function (p) { return p.b + 2; }).sort(function (x, y) { return y - x; })
       .forEach(function (r) { dsh.deleteRow(r); });
+    if (!done.length) { mergeSameCustomers_(); return done; }
     SpreadsheetApp.flush();
     /* 네이버 가린 이름으로 자동 생성됐던 고객 차트가 이제 아무 데도 안 쓰이면 정리 */
     done.forEach(function (m) {
@@ -1758,6 +1778,119 @@ function mergeDupBookings_() {
       if (custRefCount_(m.oldCid) === 0) api_deleteCustomer(m.oldCid);
     });
     recomputeCustomerStats();
+    mergeSameCustomers_();
   } catch (e) { logError('같은 예약 합치기', e); }
+  return done;
+}
+
+/* =========================================================
+ *  같은 손님 차트 합치기 (2026-12-02)
+ *  · 이름과 번호가 같으면 같은 사람 → 차트 하나로 합칩니다 (매장 상관없이, 두 매장이면 '둘다')
+ *  · 번호 없이 들어온 실명 차트는, 같은 이름 차트가 딱 하나뿐이면 그 차트로 합칩니다
+ *  · 남는 차트는 먼저 만들어진 것(번호가 있는 것 우선), 빈 칸만 채우고 기존 내용은 안 덮습니다
+ * ========================================================= */
+var CUST_KEEP_STATS_ = [C.ID, C.FIRST, C.LAST, C.VISITS, C.NEXT];
+function custRowById_(id) {
+  var rows = readCustomers();
+  for (var i = 0; i < rows.length; i++) if (String(rows[i][C.ID - 1]).trim() === String(id).trim()) return { r: i + 2, v: rows[i] };
+  return null;
+}
+function moveCustRefs_(fromId, toId, toName) {
+  fromId = String(fromId); toId = String(toId);
+  /* [시트, 열 수, 고객ID 열, 고객명 열(없으면 0)] */
+  var jobs = [[SH.DATA, D_HEAD.length, D.CUSTID, 0], [SH.SLOG, SLOG_HEAD.length, 4, 5], [SH.PPLOG, PP_HEAD.length, 2, 3],
+              [LINK_SHEET, LINK_HEAD.length, 5, 6], [ESIGN_SHEET, ESIGN_HEAD.length, 3, 4],
+              [SH.CONSENT, CONSENT_HEAD.length, 2, 3], [PHOTO_SHEET, PHOTO_HEAD.length, 2, 0]];
+  jobs.forEach(function (j) {
+    try {
+      var sh = ss().getSheetByName(j[0]); if (!sh) return;
+      var last = sh.getLastRow(); if (last < 2) return;
+      var v = sh.getRange(2, j[2], last - 1, 1).getValues();
+      for (var i = 0; i < v.length; i++) {
+        if (String(v[i][0]).trim() !== fromId) continue;
+        sh.getRange(i + 2, j[2]).setValue(toId);
+        if (j[3] && toName) sh.getRange(i + 2, j[3]).setValue(toName);
+      }
+    } catch (e) { logError('차트 합치기 기록 옮기기 ' + j[0], e); }
+  });
+}
+function mergeCustomers_(fromId, toId) {
+  if (!fromId || !toId || String(fromId) === String(toId)) return false;
+  var A = custRowById_(toId), B = custRowById_(fromId);
+  if (!A || !B) return false;
+  var csh = sheetOf(SH.CUST);
+  var aName = String(A.v[C.NAME - 1] || '').trim(), bName = String(B.v[C.NAME - 1] || '').trim();
+  if (maskedName_(aName) && !maskedName_(bName)) { csh.getRange(A.r, C.NAME).setValue(bName); aName = bName; }
+  for (var c = 1; c <= C_HEAD.length; c++) {
+    if (CUST_KEEP_STATS_.indexOf(c) >= 0 || c === C.NAME) continue;
+    var av = A.v[c - 1], bv = B.v[c - 1];
+    if (bv === '' || bv === null || bv === undefined) continue;
+    if (c === C.SHOP) {
+      var as = String(av || '').trim(), bs = String(bv).trim();
+      if (!as) csh.getRange(A.r, c).setValue(bs); else if (as !== bs && as !== '둘다') csh.getRange(A.r, c).setValue('둘다');
+      continue;
+    }
+    if (c === C.MEMO || c === C.CAUTION) {
+      if (String(av || '').indexOf(String(bv)) < 0) csh.getRange(A.r, c).setValue(av ? av + '\n' + bv : bv);
+      continue;
+    }
+    if (av === '' || av === null || av === undefined) csh.getRange(A.r, c).setValue(bv);
+  }
+  moveCustRefs_(fromId, toId, aName);
+  if (aName && !maskedName_(aName)) {
+    /* 예약 이름이 가려져 있으면 실명으로 */
+    var dsh = sheetOf(SH.DATA), dl = dsh.getLastRow();
+    if (dl >= 2) {
+      var dv = dsh.getRange(2, 1, dl - 1, D_HEAD.length).getValues();
+      for (var i = 0; i < dv.length; i++) {
+        if (String(dv[i][D.CUSTID - 1]).trim() !== String(toId)) continue;
+        var nm = String(dv[i][D.NAME - 1] || '').trim();
+        if (nm.indexOf('*') >= 0 && nameMatchesMask(aName, nm)) {
+          dsh.getRange(i + 2, D.NAME).setValue(aName);
+          var memo = String(dv[i][D.MEMO - 1] || '');
+          if (memo.indexOf('네이버 표기') < 0) dsh.getRange(i + 2, D.MEMO).setValue((memo ? memo + ' / ' : '') + '네이버 표기: ' + nm);
+        }
+      }
+    }
+  }
+  /* 지울 차트 줄 번호는 위에서 바뀌지 않았지만, 안전하게 다시 찾음 */
+  var B2 = custRowById_(fromId);
+  if (B2) {
+    toTrash('고객', fromId, bName + ' → ' + toId + ' 차트로 합침', B2.v);
+    csh.deleteRow(B2.r);
+  }
+  return true;
+}
+/* 반환: [{ from, to, name }] */
+function mergeSameCustomers_() {
+  var done = [];
+  try {
+    var all = readCustomers().map(function (r) {
+      return { id: String(r[C.ID - 1]).trim(), name: String(r[C.NAME - 1] || '').trim(),
+               p: onlyDigits(r[C.PHONE - 1]) || onlyDigits(r[C.SAFE - 1]) };
+    }).filter(function (c) { return c.id && c.name && !maskedName_(c.name); });
+    var gone = {};
+    function keepFirst(list) {   /* 번호 있는 차트 우선, 그다음 먼저 만든 차트 */
+      return list.slice().sort(function (a, b) { return (b.p ? 1 : 0) - (a.p ? 1 : 0) || a.id.localeCompare(b.id); });
+    }
+    /* 1) 이름 + 번호가 같은 차트 */
+    var byKey = {};
+    all.forEach(function (c) { if (c.p) (byKey[c.name + '|' + c.p] = byKey[c.name + '|' + c.p] || []).push(c); });
+    Object.keys(byKey).forEach(function (k) {
+      var l = keepFirst(byKey[k]); if (l.length < 2) return;
+      for (var i = 1; i < l.length; i++) if (mergeCustomers_(l[i].id, l[0].id)) { gone[l[i].id] = 1; done.push({ from: l[i].id, to: l[0].id, name: l[0].name }); }
+    });
+    /* 2) 번호 없는 차트 → 같은 이름 차트가 그것 말고 딱 하나(번호는 하나만)일 때 */
+    var byName = {};
+    all.forEach(function (c) { if (!gone[c.id]) (byName[c.name] = byName[c.name] || []).push(c); });
+    Object.keys(byName).forEach(function (n) {
+      var l = byName[n]; if (l.length < 2) return;
+      var phones = {}; l.forEach(function (c) { if (c.p) phones[c.p] = 1; });
+      if (Object.keys(phones).length > 1) return;   /* 번호가 서로 다른 동명이인 → 손대지 않음 */
+      l = keepFirst(l);
+      for (var i = 1; i < l.length; i++) if (!l[i].p && mergeCustomers_(l[i].id, l[0].id)) done.push({ from: l[i].id, to: l[0].id, name: n });
+    });
+    if (done.length) { SpreadsheetApp.flush(); recomputeCustomerStats(); }
+  } catch (e) { logError('같은 손님 차트 합치기', e); }
   return done;
 }

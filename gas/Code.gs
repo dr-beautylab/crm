@@ -1353,6 +1353,12 @@ function matchOrCreateCustomer(name, phone, safe, shopName, source) {
     for (var k = 0; k < rows.length; k++) {
       if (String(rows[k][C.NAME - 1]).trim() === name && !onlyDigits(rows[k][C.PHONE - 1])) { found = k; break; }
     }
+    // 그래도 없으면: 실명이고 같은 이름 고객이 딱 한 명이면 그 사람 (다른 매장 고객이어도)
+    if (found < 0 && name.indexOf('*') < 0 && name !== '고객') {
+      var same = [];
+      for (var k2 = 0; k2 < rows.length; k2++) if (String(rows[k2][C.NAME - 1]).trim() === name) same.push(k2);
+      if (same.length === 1) found = same[0];
+    }
   }
   if (found < 0 && pd) {
     // 번호는 있는데 못 찾음 → 이름 같고 번호 비어있는 고객에 번호를 채워 넣음
@@ -3223,6 +3229,8 @@ function api_updateBooking(p) {
     if (ymd(before[D.DATE - 1]) !== ymd(after[D.DATE - 1])) {
       syncCalendarForBooking(after[D.SHOP - 1], after[D.DATE - 1]);
     }
+    // 번호를 넣어서 이름·번호가 같은 차트가 생겼으면 바로 하나로 합칩니다
+    try { if (typeof mergeSameCustomers_ === 'function') mergeSameCustomers_(); } catch (e) { logError('같은 손님 차트 합치기', e); }
     recomputeCustomerStats();
     return { ok: true, booking: rowToObj(sh.getRange(r, 1, 1, D_HEAD.length).getValues()[0]) };
   } catch (e) {
