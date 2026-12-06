@@ -2293,6 +2293,37 @@ function buildMessage(v, type) {
     .replace(/#\{옵션\}/g, v[D.OPTION - 1] || '');
 }
 
+/* 한국 번호만 돌려줍니다: 010 등 휴대폰, 050X 안심번호, +82 로 적은 번호. 그 밖(일본 090, +65 등)은 '' */
+/* 닥터뷰티랩 앞으로의 예약 중 해외 번호(자동 문자가 안 나가는) 손님 */
+function foreignBk_(o, t0) {
+  var to = o.phone || o.safe;
+  return o.status === STATUS.OK && o.date >= t0 && !!to && !krPhone_(to) && shopNo(o.shop) === 2;
+}
+function krPhone_(s) {
+  var d = onlyDigits(s);
+  if (/^82(1[016789]\d{7,8})$/.test(d)) d = '0' + d.slice(2);
+  if (/^01[016789]\d{7,8}$/.test(d) || /^050\d{8,9}$/.test(d)) return d;
+  return '';
+}
+/* 해외 번호 손님: 대표님 휴대폰으로 "직접 안내해 주세요" 알림 한 통 (테스트 모드면 보내지 않음) */
+function foreignAlert_(v, type, to) {
+  try {
+    var me = onlyDigits(cfgStr('발신번호', ''));
+    if (!me || cfgOn('테스트 모드') || !aligoReady()) return;
+    var what = { '확정': '예약 확인 안내', '전일': '전날 안내' }[type] || type;
+    var msg = '[뷰로그] 해외 번호 손님 · ' + what + ' 직접 보내 주세요\n' +
+      v[D.SHOP - 1] + ' ' + dayText(v[D.DATE - 1]) + ' ' + clockText(timeStr(v[D.TIME - 1])) + '\n' +
+      (v[D.NAME - 1] || '이름 없음') + ' · ' + to + (v[D.PRODUCT - 1] ? '\n' + v[D.PRODUCT - 1] : '');
+    sendSms(me, msg);
+  } catch (e) { logError('해외 번호 알림', e); }
+}
+function skipLogged_(resno, type) {
+  var sh = sheetOf(SH.LOG), last = sh.getLastRow();
+  if (last < 2) return false;
+  var v = sh.getRange(2, 2, last - 1, 7).getValues();
+  for (var i = 0; i < v.length; i++) if (String(v[i][0]) === String(resno) && String(v[i][4]) === type && String(v[i][6]) === '건너뜀') return true;
+  return false;
+}
 function alreadySent(resno, type) {
   var sh = sheetOf(SH.LOG);
   var last = sh.getLastRow();
@@ -2327,6 +2358,16 @@ function sendForRow(dataSh, r, type, force) {
     logSend(v, type, '-', '실패', '', '연락처 없음');
     return { ok: false, reason: '연락처 없음' };
   }
+  /* 한국 휴대폰·네이버 안심번호가 아니면(해외 번호) 문자를 보내지 않고 한 번만 기록합니다 */
+  var kr = krPhone_(to);
+  if (!kr) {
+    if (!skipLogged_(v[D.RESNO - 1], type)) {
+      logSend(v, type, '-', '건너뜀', '', '해외 번호라 문자를 보내지 않았습니다. 외국어 안내는 직접 보내 주세요.');
+      foreignAlert_(v, type, to);
+    }
+    return { ok: false, reason: '해외 번호' };
+  }
+  to = kr;
   if (!force && alreadySent(v[D.RESNO - 1], type)) return { ok: false, reason: '이미 발송함' };
 
   // 네이버 메일의 이름은 '박*정'처럼 가려져 있습니다.
@@ -3122,12 +3163,13 @@ function api_home() {
   var t0 = ymd(new Date());
   var t1 = ymd(new Date(Date.now() + 86400000));
   var today = [], tomorrow = [];
-  var needCheck = 0, noPhone = 0;
+  var needCheck = 0, noPhone = 0, foreign = 0;
 
   rows.forEach(function (v) {
     var o = rowToObj(v);
     if (o.status === STATUS.CHECK) needCheck++;
     if (o.status === STATUS.OK && !o.phone && !o.safe && o.date >= t0) noPhone++;
+    if (foreignBk_(o, t0)) foreign++;
     if (o.status === STATUS.CANCEL) return;
     if (o.date === t0) today.push(o);
     else if (o.date === t1) tomorrow.push(o);
@@ -3167,7 +3209,7 @@ function api_home() {
   return {
     ok: true, today: t0, tomorrow: t1,
     todayList: today, tomorrowList: tomorrow,
-    needCheck: needCheck, noPhone: noPhone,
+    needCheck: needCheck, noPhone: noPhone, foreign: foreign,
     lowRound: lowRound.slice(0, 20),
     monthSales: monthSales,
     todaySales: todaySales,
@@ -6089,6 +6131,7 @@ function api_needAttention() {
     ok: true,
     check: rows.filter(function (o) { return o.status === STATUS.CHECK; }),
     noPhone: rows.filter(function (o) { return o.status === STATUS.OK && !o.phone && !o.safe && o.date >= t0; }),
+    foreign: rows.filter(function (o) { return foreignBk_(o, t0); }),
     noPaid: rows.filter(function (o) { return o.status === STATUS.DONE && !paidSet[o.resno] && !freeRetouch_(o); }),
     pastOpen: rows.filter(function (o) { return o.status === STATUS.OK && o.date && o.date < t0; }),
     block: bt.block, unblock: bt.unblock
