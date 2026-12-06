@@ -841,6 +841,7 @@ function api_needAttention() {
     ok: true,
     check: rows.filter(function (o) { return o.status === STATUS.CHECK; }),
     noPhone: rows.filter(function (o) { return o.status === STATUS.OK && !o.phone && !o.safe && o.date >= t0; }),
+    foreign: rows.filter(function (o) { return foreignBk_(o, t0); }),
     noPaid: rows.filter(function (o) { return o.status === STATUS.DONE && !paidSet[o.resno] && !freeRetouch_(o); }),
     pastOpen: rows.filter(function (o) { return o.status === STATUS.OK && o.date && o.date < t0; }),
     block: bt.block, unblock: bt.unblock

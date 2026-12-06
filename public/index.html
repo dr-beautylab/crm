@@ -487,6 +487,9 @@ function renderHome(){
     if(d.noPhone) h += '<div class="alert warn" onclick="switchTab(\'tool\')">' +
       '<span>📞</span><span>연락처가 없는 예약 <b>' + d.noPhone + '건</b> · 문자가 안 나갑니다</span>' +
       '<span class="go">채우기 ›</span></div>';
+    if(d.foreign) h += '<div class="alert warn" onclick="switchTab(\'tool\')">' +
+      '<span>🌏</span><span>해외 번호 손님 <b>' + d.foreign + '건</b> · 안내 문자가 안 나가니 직접 보내 주세요</span>' +
+      '<span class="go">보기 ›</span></div>';
     if(d.noPaid) h += '<div class="alert warn" onclick="switchTab(\'tool\')">' +
       '<span>💰</span><span>금액 입력 대기 <b>' + d.noPaid + '건</b> · 금액을 넣어야 매출에 잡힙니다</span>' +
       '<span class="go">등록 ›</span></div>';
@@ -3335,6 +3338,11 @@ function renderTool(){
       h += '<div class="sec-title">연락처가 없는 예약 · ' + d.noPhone.length + '건</div>' +
         '<div class="card">' + d.noPhone.map(bkHtml).join('') + '</div>' +
         '<p style="font-size:.8rem;color:var(--muted);padding:0 4px">고객이 요청사항 칸에 이름·번호를 적었으면 아래 "요청사항에서 찾기"로 자동으로 채워집니다. 안 적힌 예약은 스마트플레이스에서 확인해 직접 넣어주세요.</p>';
+    }
+    if(d.foreign && d.foreign.length){
+      h += '<div class="sec-title">해외 번호 손님 · ' + d.foreign.length + '건</div>' +
+        '<div class="card">' + d.foreign.map(bkHtml).join('') + '</div>' +
+        '<p style="font-size:.8rem;color:var(--muted);padding:0 4px">해외 번호에는 예약 확인·전날 안내 문자가 자동으로 나가지 않습니다. 라인·왓츠앱·인스타 DM 등으로 외국어 안내를 직접 보내 주세요. 예약 확인 때와 전날에 대표님 휴대폰으로도 알림 문자가 갑니다.</p>';
     }
     if(d.noPaid && d.noPaid.length){
       h += '<div class="sec-title">금액 입력 대기 · ' + d.noPaid.length + '건</div>' +
