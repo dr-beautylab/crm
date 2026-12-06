@@ -22,7 +22,7 @@ export async function onRequestPost({ params, env, request }) {
 /* 이 양식에 필요한 번역만 골라 페이지에 넣습니다. 번역이 거의 없는 양식(예: 사전 상담지)은 언어 버튼을 숨깁니다 */
 const UI_KEYS = ['본인 서명', '손가락으로 서명해 주세요', '지우기', '제출하기', '보내는 중…', '필수 항목을 작성해 주세요',
   '보호자 서명을 해주세요', '서명을 해주세요', '인터넷 연결을 확인해 주세요', '다시 시도해 주세요', '작성이 완료되었습니다',
-  '감사합니다. 방문하실 때 뵙겠습니다.', '만 {n}세', ' · 보호자 동의가 함께 필요해요', '위 내용을 확인했으며 동의합니다.'];
+  '감사합니다. 방문하실 때 뵙겠습니다.', '만 {n}세', ' · 보호자 동의가 함께 필요해요', '위 내용을 확인했으며 동의합니다.', '연도', '월', '일'];
 function trFor(f) {
   const out = {};
   if (!f || !f.ok) return { tr: out, multi: false };
@@ -68,6 +68,7 @@ button{font:inherit}.clear{border:1px solid var(--line);background:#fff;border-r
 .go:disabled{opacity:.6}.msg{text-align:center;padding:60px 20px}.msg h2{color:var(--c)}
 .err{color:#c0392b;font-size:14px;text-align:center;min-height:20px;margin-top:8px}
 .q.hide{display:none}
+.bd{display:flex;gap:8px}.bd select{flex:1;min-width:0;border:1px solid var(--line);border-radius:10px;padding:10px 8px;font:inherit;background:#fff;color:inherit}.bd select:first-child{flex:1.4}
 input[type=date],input[type=tel]{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 11px;font:inherit;background:#fff}
 .q .sub{font-size:12.5px;color:#7a6b73;margin:-4px 0 8px;white-space:pre-wrap}
 .age{font-size:13px;color:var(--c);margin-top:6px}
@@ -145,7 +146,16 @@ else {
     } else if(q.type==='동의'){
       h+='<label class="opt"><input type="checkbox" name="q'+i+'" value="동의"><span>'+X(q.opts[0]||'위 내용을 확인했으며 동의합니다.')+'</span></label>';
     } else if(q.type==='서술'){ h+='<textarea name="q'+i+'"></textarea>'; }
-    else if(q.type==='생년월일'){ h+='<input type="date" name="q'+i+'" max="'+new Date().toISOString().slice(0,10)+'"><div class="age" id="age'+i+'"></div>'; }
+    else if(q.type==='생년월일'){
+      var yy='', mm='', dd='', ty=new Date().getFullYear(), n;
+      for(n=ty;n>=1930;n--) yy+='<option>'+n+'</option>';
+      for(n=1;n<=12;n++) mm+='<option>'+n+'</option>';
+      for(n=1;n<=31;n++) dd+='<option>'+n+'</option>';
+      h+='<input type="hidden" name="q'+i+'"><div class="bd">'+
+         '<select data-bd="'+i+'" aria-label="연도"><option value="" data-k="연도">연도</option>'+yy+'</select>'+
+         '<select data-bd="'+i+'" aria-label="월"><option value="" data-k="월">월</option>'+mm+'</select>'+
+         '<select data-bd="'+i+'" aria-label="일"><option value="" data-k="일">일</option>'+dd+'</select>'+
+         '</div><div class="age" id="age'+i+'"></div>'; }
     else if(q.type==='전화'){ h+='<input type="tel" inputmode="tel" name="q'+i+'" placeholder="010-0000-0000">'; }
     else if(q.type==='서명'){ h+='<canvas class="pad2" data-pad="'+i+'"></canvas><div class="row"><span>'+X('손가락으로 서명해 주세요')+'</span><button class="clear" type="button" data-clr="'+i+'" data-k="지우기">지우기</button></div>'; }
     else { h+='<input type="text" name="q'+i+'">'; }
@@ -186,6 +196,12 @@ else {
       if(on && q.type==='서명' && !pads[i]){ pads[i]=makePad(box.querySelector('canvas')); box.querySelector('[data-clr]').onclick=pads[i].fit; }
       if(q.type==='생년월일'){ var a=ageOf(valOf(i)), el=document.getElementById('age'+i); if(el) el.textContent = a===null?'':(T('만 {n}세').replace('{n}',a)+(a<19?T(' · 보호자 동의가 함께 필요해요'):'')); }
     }); };
+  /* 생년월일: 연도·월·일을 따로 골라 yyyy-mm-dd 로 모읍니다 (달력을 한 달씩 넘기지 않게) */
+  app.addEventListener('change',function(ev){ var t=ev.target, i=t&&t.getAttribute&&t.getAttribute('data-bd'); if(i===null||i===undefined) return;
+    var ss=document.querySelectorAll('select[data-bd="'+i+'"]'), y=ss[0].value, m=ss[1].value, d=ss[2].value, v='';
+    if(y&&m&&d){ var last=new Date(+y,+m,0).getDate(); if(+d>last){ d=String(last); ss[2].value=d; }
+      v=y+'-'+('0'+m).slice(-2)+'-'+('0'+d).slice(-2); var n=new Date(), td=n.getFullYear()+'-'+('0'+(n.getMonth()+1)).slice(-2)+'-'+('0'+n.getDate()).slice(-2); if(v>td) v=''; }
+    document.getElementsByName('q'+i)[0].value=v; });
   app.addEventListener('change',refresh); app.addEventListener('input',refresh);
   applyLang();
   document.getElementById('go').onclick=function(){
