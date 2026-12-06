@@ -1715,7 +1715,7 @@ function drawCustomer(){
     '<div class="grid2">' +
       '<div class="field"><label>성별</label><select id="k-gender">' +
         selOpts(['여','남'], c.gender, '선택 안 함') + '</select></div>' +
-      '<div class="field"><label>생년월일</label><input id="k-birth" type="date" value="' + esc(c.birth||'') + '"></div>' +
+      '<div class="field"><label>생년월일</label>' + birthPick('k-birth', c.birth||'') + '</div>' +
     '</div>' +
     '<div class="grid2">' +
       '<div class="field"><label>담당자</label><select id="k-staff">' +
@@ -2413,6 +2413,26 @@ function saveConsent(btn){
 }
 
 function vOf(id){ var e = $(id); return e ? e.value : undefined; }
+/* 생년월일: 달력 대신 연도·월·일을 따로 고릅니다. 값은 숨은 칸(id)에 yyyy-mm-dd 로 모입니다 */
+function birthPick(id, val){
+  var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(val||'')), Y = m ? +m[1] : 0, M = m ? +m[2] : 0, D = m ? +m[3] : 0;
+  var ty = new Date().getFullYear(), y = '', mo = '', d = '', n;
+  for (n = ty; n >= 1930; n--) y += '<option' + (n === Y ? ' selected' : '') + '>' + n + '</option>';
+  for (n = 1; n <= 12; n++) mo += '<option' + (n === M ? ' selected' : '') + '>' + n + '</option>';
+  for (n = 1; n <= 31; n++) d += '<option' + (n === D ? ' selected' : '') + '>' + n + '</option>';
+  var ch = ' onchange="birthSync(\'' + id + '\')"';
+  return '<input type="hidden" id="' + id + '" value="' + esc(m ? m[0] : '') + '">' +
+    '<div style="display:flex;gap:6px">' +
+    '<select id="' + id + '-y" style="flex:1.4;min-width:0"' + ch + '><option value="">연도</option>' + y + '</select>' +
+    '<select id="' + id + '-m" style="flex:1;min-width:0"' + ch + '><option value="">월</option>' + mo + '</select>' +
+    '<select id="' + id + '-d" style="flex:1;min-width:0"' + ch + '><option value="">일</option>' + d + '</select></div>';
+}
+function birthSync(id){
+  var y = $(id + '-y').value, m = $(id + '-m').value, d = $(id + '-d').value, v = '';
+  if (y && m && d) { var last = new Date(+y, +m, 0).getDate(); if (+d > last) { d = String(last); $(id + '-d').value = d; }
+    v = y + '-' + ('0' + m).slice(-2) + '-' + ('0' + d).slice(-2); }
+  $(id).value = v;
+}
 function saveCustomer(id){
   var p = { id:id, name:$('k-name').value, phone:$('k-phone').value,
             product:$('k-product').value, total:$('k-total').value, memo:$('k-memo').value,
