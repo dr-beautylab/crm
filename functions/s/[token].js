@@ -23,6 +23,7 @@ export async function onRequestPost({ params, env, request }) {
 const UI_KEYS = ['본인 서명', '손가락으로 서명해 주세요', '지우기', '제출하기', '보내는 중…', '필수 항목을 작성해 주세요',
   '보호자 서명을 해주세요', '서명을 해주세요', '인터넷 연결을 확인해 주세요', '다시 시도해 주세요', '작성이 완료되었습니다',
   '감사합니다. 방문하실 때 뵙겠습니다.', '만 {n}세', ' · 보호자 동의가 함께 필요해요', '위 내용을 확인했으며 동의합니다.', '연도', '월', '일'];
+const PICK_NOTE = '두 가지 이상 받으시면 하나를 먼저 작성하시고, 매장에서 나머지를 작성하셔도 됩니다.';
 function trFor(f) {
   const out = {};
   if (!f || !f.ok) return { tr: out, multi: false };
@@ -35,6 +36,7 @@ function trFor(f) {
     put(q.q); put(q.help); (q.opts || []).forEach(put);
   });
   put(f.form); put(f.shop); UI_KEYS.forEach(put);
+  if (f.pick) { put(PICK_NOTE); return { tr: out, multi: (f.choices || []).length > 0 && (f.choices || []).every(c => I18N[c]) }; }
   return { tr: out, multi: need > 0 && have / need >= 0.8 };
 }
 
@@ -108,6 +110,14 @@ function setLang(l){ LANG=l; try{ localStorage.setItem('formLang', l); }catch(x)
 function nameLine(){ var n=String(F.name||'').replace(/님$/,''); return T(F.shop)+(n?' · '+n+(LANG==='ko'?'님':''):''); }
 function done(t,s){app.innerHTML='<div class="msg"><h2>'+e(T(t))+'</h2><p>'+e(T(s||''))+'</p></div>';}
 function ageOf(v){ var m=/^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(v||''); if(!m) return null; var n=new Date(), a=n.getFullYear()-m[1]; if(n.getMonth()+1<+m[2]||(n.getMonth()+1==+m[2]&&n.getDate()<+m[3])) a--; return a; }
+/* 손님 기기 언어로 먼저 고르고, 손님이 위 버튼으로 바꿀 수 있어요 */
+function pickLang(){
+  if(!TT.multi) return;
+  var saved=''; try{ saved=localStorage.getItem('formLang')||''; }catch(x){}
+  var nav=(navigator.language||'').toLowerCase();
+  LANG = /^(ko|en|ja|zh)$/.test(saved) ? saved : (/^ko/.test(nav) ? 'ko' : (/^ja/.test(nav) ? 'ja' : (/^zh/.test(nav) ? 'zh' : (nav ? 'en' : 'ko'))));
+}
+function langBtns(){ return TT.multi ? '<div class="langs"><button type="button" data-l="ko" onclick="setLang(\\'ko\\')">한국어</button><button type="button" data-l="en" onclick="setLang(\\'en\\')">English</button><button type="button" data-l="ja" onclick="setLang(\\'ja\\')">日本語</button><button type="button" data-l="zh" onclick="setLang(\\'zh\\')">中文</button></div>' : ''; }
 var pads={};
 function makePad(cv){ var o={cv:cv,drawn:false,last:null,cx:null};
   o.fit=function(){ var r=cv.getBoundingClientRect(), d=window.devicePixelRatio||1; if(!r.width) return; cv.width=r.width*d; cv.height=r.height*d; o.cx=cv.getContext('2d'); o.cx.scale(d,d); o.cx.lineWidth=2.4; o.cx.lineCap='round'; o.cx.lineJoin='round'; o.cx.strokeStyle='#1d1a1c'; o.drawn=false; };
@@ -119,21 +129,18 @@ function makePad(cv){ var o={cv:cv,drawn:false,last:null,cx:null};
 if(!F.ok){ app.innerHTML='<div class="msg"><h2>'+e(F.done?'작성 완료':'안내')+'</h2><p>'+e(F.msg||'')+'</p></div>'; }
 else if(F.pick){
   /* 받으실 시술 고르기 → 고른 양식으로 다시 열기 */
-  var hp='<header><h1>'+X(F.form)+'</h1><p id="nm"></p></header><main>';
+  pickLang();
+  var hp='<header><h1>'+X(F.form)+'</h1><p id="nm"></p>'+langBtns()+'</header><main>';
   F.choices.forEach(function(c){ hp+='<a class="pickbtn" href="?f='+encodeURIComponent(c)+'">'+X(c)+'</a>'; });
-  hp+='<p class="sub" style="text-align:center;margin-top:14px">두 가지 이상 받으시면 하나를 먼저 작성하시고, 매장에서 나머지를 작성하셔도 됩니다.</p></main>';
-  app.innerHTML=hp; var nm0=document.getElementById('nm'); if(nm0) nm0.textContent=nameLine();
+  hp+='<p class="sub" style="text-align:center;margin-top:14px">'+X('두 가지 이상 받으시면 하나를 먼저 작성하시고, 매장에서 나머지를 작성하셔도 됩니다.', true)+'</p></main>';
+  app.innerHTML=hp; applyLang();
 }
 else {
   var Q=F.questions;
   /* 손님 기기 언어로 먼저 고르고, 손님이 위 버튼으로 바꿀 수 있어요 */
-  if(TT.multi){
-    var saved=''; try{ saved=localStorage.getItem('formLang')||''; }catch(x){}
-    var nav=(navigator.language||'').toLowerCase();
-    LANG = /^(ko|en|ja|zh)$/.test(saved) ? saved : (/^ko/.test(nav) ? 'ko' : (/^ja/.test(nav) ? 'ja' : (/^zh/.test(nav) ? 'zh' : (nav ? 'en' : 'ko'))));
-  }
+  pickLang();
   var h='<header><h1>'+X(F.form)+'</h1><p id="nm"></p>'+
-    (TT.multi?'<div class="langs"><button type="button" data-l="ko" onclick="setLang(\\'ko\\')">한국어</button><button type="button" data-l="en" onclick="setLang(\\'en\\')">English</button><button type="button" data-l="ja" onclick="setLang(\\'ja\\')">日本語</button><button type="button" data-l="zh" onclick="setLang(\\'zh\\')">中文</button></div>':'')+
+    langBtns()+
     '</header><main>';
   Q.forEach(function(q,i){
     var cls='q'+(q.type==='안내'?' info':'')+(q.cond?' hide':'');

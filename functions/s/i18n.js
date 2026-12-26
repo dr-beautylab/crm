@@ -1,5 +1,15 @@
 /* 손님 서식 영어·일본어·중국어(간체) 번역 (키 = 한국어 원문 그대로). 한국어 문구를 고치면 여기 키도 같이 고쳐야 번역이 나와요. */
 export const I18N = {
+ "받으실 시술을 골라 주세요": {
+  "en": "Please choose your treatment",
+  "ja": "受ける施術をお選びください",
+  "zh": "请选择您要做的项目"
+ },
+ "두 가지 이상 받으시면 하나를 먼저 작성하시고, 매장에서 나머지를 작성하셔도 됩니다.": {
+  "en": "If you are having two or more treatments, fill in one form now. You can complete the others at the shop.",
+  "ja": "2つ以上の施術を受ける場合は、まず1つをご記入ください。残りは店舗でご記入いただけます。",
+  "zh": "如果您要做两项以上，请先填写其中一项，其余的可以到店后再填写。"
+ },
  "연도": {
   "en": "Year",
   "ja": "年",
