@@ -181,7 +181,7 @@ function publicSubmit(token, body, meta) {
     if (empty) return { ok: false, msg: '필수 항목을 작성해 주세요: ' + q.q };
   }
   var sign = String(body.sign || '');
-  if (!/^data:image\/png;base64,/.test(sign) || sign.length < 200) return { ok: false, msg: '서명을 해주세요.' };
+  if (!PNG_URL_RE_.test(sign) || sign.length < 200) return { ok: false, msg: '서명을 해주세요.' };
   if (sign.length > 400000) return { ok: false, msg: '서명 이미지가 너무 큽니다. 다시 서명해 주세요.' };
   var L = findLink(token), v = L.v;
   var clean = f.questions.map(function (q, i) { return { q: q.q, type: q.type, v: ans[i] ? ans[i].v : '' }; });
@@ -228,8 +228,9 @@ function api_esignView(token) {
     if (!CUR || CUR.role !== 'owner') answers = answers.map(function (a) {
       return ownerOnlyQ_(a.q) ? { q: '(대표만 볼 수 있는 항목)', v: '—', type: a.type } : a;
     });
+    answers = answers.map(function (a) { return { q: a.q, type: a.type, v: safeAns_(a.v, a.type) }; });
     return { ok: true, at: String(r[0]), name: String(r[3]), resno: String(r[4]), shop: String(r[5]), form: String(r[6]),
-             answers: answers, sign: String(r[8]), device: String(r[9]) };
+             answers: answers, sign: safePng_(r[8]), device: String(r[9]) };
   }
   return { ok: false, msg: '기록을 찾지 못했습니다.' };
 }
@@ -462,7 +463,7 @@ function publicSubmit(token, body, meta) {
     if (!on) { ans[i] = { v: '' }; continue; }
     if (q.type === '서명') {
       var sv = String(ans[i] ? ans[i].v : '');
-      if (sv && (!/^data:image\/png;base64,/.test(sv) || sv.length > 400000)) return { ok: false, msg: '보호자 서명을 다시 해주세요.' };
+      if (sv && (!PNG_URL_RE_.test(sv) || sv.length > 400000)) return { ok: false, msg: '보호자 서명을 다시 해주세요.' };
     }
     if (!q.need || q.type === '안내') continue;
     var a = ans[i] ? ans[i].v : '';
@@ -470,11 +471,11 @@ function publicSubmit(token, body, meta) {
     if (empty) return { ok: false, msg: '필수 항목을 작성해 주세요: ' + q.q };
   }
   var sign = String(body.sign || '');
-  if (!/^data:image\/png;base64,/.test(sign) || sign.length < 200) return { ok: false, msg: '서명을 해주세요.' };
+  if (!PNG_URL_RE_.test(sign) || sign.length < 200) return { ok: false, msg: '서명을 해주세요.' };
   if (sign.length > 400000) return { ok: false, msg: '서명 이미지가 너무 큽니다. 다시 서명해 주세요.' };
   var L = findLink(token), v = L.v;
   if (String(v[8]) !== f.form) { L.s.getRange(L.r, 9).setValue(f.form); v[8] = f.form; }   /* 손님이 고른 시술 양식으로 기록 */
-  var clean = qs.map(function (q, i) { return { q: q.q, type: q.type, v: ans[i] ? ans[i].v : '' }; });
+  var clean = qs.map(function (q, i) { return { q: q.q, type: q.type, v: safeAns_(ans[i] ? ans[i].v : '', q.type) }; });
   var LN = { en: '영어', ja: '일본어', zh: '중국어' }[meta && meta.lang];
   if (LN) clean.push({ q: '작성 언어', type: '단답', v: LN });
   var stamp = nowStr();
@@ -1943,4 +1944,70 @@ function sendLateReminder_(sh, r) {
     if (!late || alreadySent(v[D.RESNO - 1], '전일')) return;
     sendForRow(sh, r, '전일');
   } catch (e) { logError('늦게 들어온 예약 시술 전 안내', e); }
+}
+
+
+/* =====================================================================
+ *  보안 보강 (2026-12-31)
+ *  1) 서명 그림: 글자·숫자로만 된 진짜 그림 자료만 받습니다.
+ *     (그림 자리에 코드를 끼워 보내 대표 화면에서 실행시키는 것을 막음)
+ *  2) 로그인 실패 잠금: 마지막으로 틀린 뒤 10분이 지나면 풀리고,
+ *     하루에 30번 넘게 틀리면 그날은 새 로그인을 막습니다.
+ * ===================================================================== */
+var PNG_URL_RE_ = /^data:image\/png;base64,[A-Za-z0-9+\/=]+$/;
+function safePng_(s) {
+  s = String(s == null ? '' : s);
+  return (PNG_URL_RE_.test(s) && s.length <= 400000) ? s : '';
+}
+function safeAns_(v, type) {
+  if (Array.isArray(v)) return v.map(function (x) { return safeAns_(x, type); });
+  if (typeof v !== 'string') return v;
+  if (v.indexOf('data:') !== 0) return v;
+  return safePng_(v);                                  /* data: 로 시작하면 진짜 그림만 통과 */
+}
+
+var LOGIN_FAIL_MAX = 10, LOGIN_FAIL_MIN = 10, LOGIN_FAIL_DAY_MAX = 30;
+function loginFailState_() {
+  var st = { n: 0, at: 0, day: '', dn: 0 };
+  try {
+    var p = String(PropertiesService.getScriptProperties().getProperty('LOGINFAIL2') || '').split('|');
+    st.n = Number(p[0]) || 0; st.at = Number(p[1]) || 0; st.day = String(p[2] || ''); st.dn = Number(p[3]) || 0;
+  } catch (e) {}
+  var today = ymd(new Date());
+  if (st.day !== today) { st.day = today; st.dn = 0; }
+  if (!st.at || Date.now() - st.at > LOGIN_FAIL_MIN * 60000) st.n = 0;
+  return st;
+}
+function loginFails() { var st = loginFailState_(); return st.dn >= LOGIN_FAIL_DAY_MAX ? LOGIN_FAIL_MAX : st.n; }
+function bumpLoginFail() {
+  try {
+    var st = loginFailState_();
+    PropertiesService.getScriptProperties().setProperty('LOGINFAIL2', [st.n + 1, Date.now(), st.day, st.dn + 1].join('|'));
+  } catch (e) {}
+}
+function clearLoginFail() {
+  try {
+    var pr = PropertiesService.getScriptProperties();
+    pr.deleteProperty('LOGINFAIL2'); pr.deleteProperty('CACHE_LOGINFAIL');
+  } catch (e) {}
+}
+function api_login(pw) {
+  var owner = appPassword(), staff = staffPins();
+  if (!owner && !staff.length) return { ok: true, token: 'open', role: 'owner', name: '사장님' };
+  var st = loginFailState_();
+  if (st.dn >= LOGIN_FAIL_DAY_MAX) return { ok: false, msg: '오늘 틀린 시도가 너무 많습니다. 내일 다시 해주세요.' };
+  if (st.n >= LOGIN_FAIL_MAX) return { ok: false, msg: '틀린 시도가 많습니다. 10분 뒤에 다시 해주세요.' };
+  var v = String(pw || '').trim();
+  if (owner && v === owner) {
+    clearLoginFail(); logAuth('사장님', 'owner', '성공');
+    return { ok: true, token: newToken('사장님', 'owner'), role: 'owner', name: '사장님' };
+  }
+  for (var i = 0; i < staff.length; i++) {
+    if (v === staff[i].pin) {
+      clearLoginFail(); logAuth(staff[i].name, 'staff', '성공');
+      return { ok: true, token: newToken(staff[i].name, 'staff'), role: 'staff', name: staff[i].name };
+    }
+  }
+  bumpLoginFail(); logAuth('', '', '실패');
+  return { ok: false, msg: '번호가 맞지 않습니다.' };
 }

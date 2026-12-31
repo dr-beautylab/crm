@@ -2192,14 +2192,14 @@ function viewEsign(token){
     var rows = r.answers.filter(function(a){ return a.type !== '안내' && !(a.v === '' || (Array.isArray(a.v) && !a.v.length)); }).map(function(a){
       if(a.type === '서명'){
         return '<div style="padding:7px 0;border-top:1px solid #eee"><div style="font-size:12px;opacity:.7">' + esc(a.q) + '</div>' +
-          (/^data:image\/png;base64,/.test(String(a.v)) ? '<img src="' + a.v + '" style="width:100%;background:#fff">' : '-') + '</div>';
+          (/^data:image\/png;base64,/.test(String(a.v)) ? '<img src="' + esc(a.v) + '" style="width:100%;background:#fff">' : '-') + '</div>';
       }
       var v = Array.isArray(a.v) ? a.v.join(', ') : (a.v === true ? '동의' : (a.v === false ? '동의 안 함' : a.v));
       return '<div style="padding:7px 0;border-top:1px solid #eee"><div style="font-size:12px;opacity:.7">' + esc(a.q) + '</div><div>' + esc(v || '-') + '</div></div>';
     }).join('');
     openSheet('<h2>' + esc(r.form) + '</h2><p class="sub">' + esc(r.name) + ' · ' + esc(r.shop) + ' · 제출 ' + esc(r.at) + '</p>' +
       '<div class="card"><div class="card-b">' + rows + '</div></div>' +
-      '<div class="sec-title">서명</div><div class="card"><div class="card-b"><img src="' + r.sign + '" style="width:100%;background:#fff"></div></div>' +
+      '<div class="sec-title">서명</div><div class="card"><div class="card-b"><img src="' + esc(r.sign) + '" style="width:100%;background:#fff"></div></div>' +
       '<p class="sub" style="font-size:11px">서명된 기록은 수정할 수 없습니다.</p>' +
       '<button class="btn sub" onclick="closeSheet()">닫기</button>');
   }).catch(fail);
